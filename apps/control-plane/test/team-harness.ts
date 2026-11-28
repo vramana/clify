@@ -2,7 +2,6 @@
 import type {
   AppliedResource,
   ApplicationResource,
-  ConfigApi as _Unused,
   ConfigFile,
   DatabaseResource,
   ResolvedEnvironment,
@@ -29,8 +28,6 @@ import { runner } from "../src/team/layer.ts";
 import type { ConfigApi, DirectoryApi, ServerApi, TemplatesApi } from "../src/team/services.ts";
 import { type Store, openStore } from "../src/team/store.ts";
 import { memoryStorage } from "./sqlite.ts";
-
-export type { _Unused };
 
 // ---------------------------------------------------------------------------
 // config fake: the file is JSON of the parsed model; plans diff by JSON
@@ -65,7 +62,13 @@ export const fakeConfig: ConfigApi = {
     const byKey = new Map(applied.map((a) => [a.key, a]));
     for (const [key, resource] of Object.entries(next.resources)) {
       const prev = byKey.get(key);
-      if (!prev) changes.push({ resourceKey: key, action: "create" as const, destructive: false, fields: [] });
+      if (!prev)
+        changes.push({
+          resourceKey: key,
+          action: "create" as const,
+          destructive: false,
+          fields: [],
+        });
       else if (prev.fingerprint !== stable(resource)) {
         const replace = prev.type !== resource.type;
         changes.push({
@@ -82,13 +85,24 @@ export const fakeConfig: ConfigApi = {
     }
     for (const a of applied) {
       if (!next.resources[a.key]) {
-        changes.push({ resourceKey: a.key, action: "remove" as const, destructive: true, fields: [] });
+        changes.push({
+          resourceKey: a.key,
+          action: "remove" as const,
+          destructive: true,
+          fields: [],
+        });
       }
     }
     return { changes, destructive: changes.some((c) => c.destructive) };
   },
   resolveVariables: (env, ctx): ResolvedVariables => {
-    const out = { env: {} as Record<string, string>, secretEnv: {} as Record<string, string>, buildArgs: {} as Record<string, string>, generated: {} as Record<string, string>, missing: [] as string[] };
+    const out = {
+      env: {} as Record<string, string>,
+      secretEnv: {} as Record<string, string>,
+      buildArgs: {} as Record<string, string>,
+      generated: {} as Record<string, string>,
+      missing: [] as string[],
+    };
     for (const [key, spec] of Object.entries(env)) {
       let value: string | undefined;
       if (spec.kind === "value") {
@@ -224,7 +238,8 @@ export const fakeTemplates: TemplatesApi = {
       };
       const generated: Record<string, string> = {};
       const password = input.stored.SERVICE_PASSWORD_APP ?? input.generate("password", 16);
-      if (input.stored.SERVICE_PASSWORD_APP === undefined) generated.SERVICE_PASSWORD_APP = password;
+      if (input.stored.SERVICE_PASSWORD_APP === undefined)
+        generated.SERVICE_PASSWORD_APP = password;
       const routes = [];
       for (const [service, hostnames] of Object.entries(input.domains)) {
         const port = parsed.services[service]?.port ?? input.defaultPort;
@@ -240,7 +255,11 @@ export const fakeTemplates: TemplatesApi = {
       }
       const containers = Object.entries(parsed.services).map(([name, s]) =>
         container(name, s.image, {
-          secretEnv: { SERVICE_PASSWORD_APP: password, ...input.secretEnv["*"], ...input.secretEnv[name] },
+          secretEnv: {
+            SERVICE_PASSWORD_APP: password,
+            ...input.secretEnv["*"],
+            ...input.secretEnv[name],
+          },
           env: { ...input.env["*"], ...input.env[name] },
           memoryMaxMb: input.memory.perService[name] ?? input.memory.defaultMb,
         }),
@@ -270,10 +289,17 @@ export class FakeGithub implements GithubApi {
   defaultBranches = new Map<string, string>();
   statuses: Array<{ repository: string; sha: string } & CommitStatus> = [];
   comments = new Map<string, string>();
-  tokenRequests: Array<{ installationId: number; repositories?: ReadonlyArray<string>; permissions?: Readonly<Record<string, string>> }> = [];
+  tokenRequests: Array<{
+    installationId: number;
+    repositories?: ReadonlyArray<string>;
+    permissions?: Readonly<Record<string, string>>;
+  }> = [];
 
   putFile(repository: string, sha: string, path: string, content: unknown) {
-    this.files.set(`${repository}@${sha}:${path}`, typeof content === "string" ? content : JSON.stringify(content));
+    this.files.set(
+      `${repository}@${sha}:${path}`,
+      typeof content === "string" ? content : JSON.stringify(content),
+    );
   }
 
   installationToken: GithubApi["installationToken"] = (installationId, request) => {
@@ -407,7 +433,9 @@ export class FakeServer implements ServerApi {
     const existing = this.ports.get(groupId) ?? [];
     const out = requests.map(
       (r) =>
-        existing.find((e) => e.container === r.container && e.containerPort === r.containerPort) ?? {
+        existing.find(
+          (e) => e.container === r.container && e.containerPort === r.containerPort,
+        ) ?? {
           ...r,
           hostPort: this.nextPort++,
         },
@@ -541,7 +569,10 @@ export const report = (
 
 const noEnv = {};
 
-export const app = (key: string, extra: Partial<ApplicationResource> = {}): ApplicationResource => ({
+export const app = (
+  key: string,
+  extra: Partial<ApplicationResource> = {},
+): ApplicationResource => ({
   type: "application",
   key,
   source: {},

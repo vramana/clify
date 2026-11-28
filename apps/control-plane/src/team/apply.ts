@@ -101,7 +101,7 @@ const configMessage = (e: { readonly issues: ReadonlyArray<{ path: string; messa
 // ---------------------------------------------------------------------------
 
 export const revisionUrl = (publicUrl: string, revisionId: string) =>
-  `${publicUrl}/revisions/${revisionId}`;
+  `${publicUrl}/approvals#${revisionId}`;
 
 export const commitStatus = (
   revision: Pick<RevisionRecord, "id" | "linkId" | "environment" | "repository" | "commitSha">,
@@ -811,7 +811,8 @@ export const applyRevision = (revisionId: string): TeamEffect<void> =>
     yield* checkRevisionDone(revision.id);
   });
 
-export const failRevision = (revision: RevisionRecord, message: string) =>
+/** `alertMessage` defaults to `message`; pass one without agent output when it could leak. */
+export const failRevision = (revision: RevisionRecord, message: string, alertMessage = message) =>
   Effect.gen(function* () {
     const { store } = yield* TeamContext;
     const runtime = yield* Runtime;
@@ -828,7 +829,7 @@ export const failRevision = (revision: RevisionRecord, message: string) =>
     store.deletePendingApplied(revision.id);
     yield* commitStatus(revision, "failure", message);
     yield* alert(
-      `Deploy of ${revision.environment} at ${revision.commitSha.slice(0, 7)} failed: ${message}`,
+      `Deploy of ${revision.environment} at ${revision.commitSha.slice(0, 7)} failed: ${alertMessage}`,
     );
   });
 
@@ -907,7 +908,11 @@ export const onRevisionCommandFinished = (serverId: ServerId, report: CommandRep
       }
       if (revision.status === "applying") {
         const reason = report.error ? `${report.error.code}: ${report.error.message}` : "failed";
-        yield* failRevision(revision, `${report.tag} of ${op.resourceKey} failed (${reason})`);
+        yield* failRevision(
+          revision,
+          `${report.tag} of ${op.resourceKey} failed (${reason})`,
+          `${report.tag} of ${op.resourceKey} failed (${report.error?.code ?? "failed"})`,
+        );
       }
       return true;
     }
