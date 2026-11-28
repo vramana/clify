@@ -3,7 +3,7 @@
 //! Naming, for group `g`, container `c`, volume `v`, environment network `e`:
 //! - `g.network` → podman network `g` (private to the group, DNS alias `c` per container)
 //! - `e.network` → podman network `e` (shared by every group of the environment)
-//! - `g-v.volume` → podman volume `g-v`
+//! - `v.volume` → podman volume `v`; the control plane already names volumes `g-<name>`
 //! - `g-c.container` → container `g-c`, systemd unit `g-c.service`
 //!
 //! Config that can change without the spec changing shape (plain env and files) is written
@@ -112,8 +112,8 @@ pub fn service_name(unit_file: &str) -> String {
     }
 }
 
-pub fn volume_name(group_id: &str, volume: &str) -> String {
-    format!("{group_id}-{volume}")
+pub fn volume_name(_group_id: &str, volume: &str) -> String {
+    volume.to_string()
 }
 
 fn short_hash(parts: &[&[u8]]) -> String {
@@ -137,6 +137,11 @@ pub fn secret_name(group_id: &str, container: &str, var: &str, value: &str) -> S
 pub fn validate_group(group: &Group) -> Result<(), String> {
     if group.env_network == group.id {
         return Err("envNetwork must differ from the group id".into());
+    }
+    let prefix = format!("{}-", group.id);
+    if let Some(v) = group.volumes.iter().find(|v| !v.name.starts_with(&prefix)) {
+        // A group may only mount volumes in its own namespace, never another group's data.
+        return Err(format!("volume {} must start with {prefix}", v.name));
     }
     let volumes: BTreeSet<&str> = group.volumes.iter().map(|v| v.name.as_str()).collect();
     for c in &group.containers {
@@ -700,9 +705,9 @@ mod tests {
             is_directory: true,
             mode: 0o755,
         });
-        db.mounts[0].volume = "data".into();
+        db.mounts[0].volume = "api-production-data".into();
         group.volumes.push(Volume {
-            name: "data".into(),
+            name: "api-production-data".into(),
         });
         // Declared after its dependent on purpose.
         group.containers.push(db);
@@ -794,6 +799,9 @@ mod tests {
             .contains("cycle")
         );
         assert!(check(&|g| g.volumes.clear()).contains("not declared"));
+        assert!(
+            check(&|g| g.volumes[0].name = "other-group-data".into()).contains("must start with")
+        );
         assert!(check(&|g| g.containers[0].files[0].target = "/etc/../x".into()).contains("path"));
         assert!(check(&|g| g.containers[0].files[0].target = "rel".into()).contains("path"));
         assert!(check(&|g| g.containers[0].mounts[0].target = "/a:/b".into()).contains("path"));
