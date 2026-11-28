@@ -1,11 +1,20 @@
 import { describe, expect, test } from "bun:test";
 import type { EnvVarSpec, Resource } from "@clify/config";
 import type { Link } from "../src/contracts.ts";
+import type { TemplatesApi } from "../src/team/services.ts";
 import { onPullRequest, onPush, approve, reject } from "../src/team/plan.ts";
 import * as servers from "../src/team/servers.ts";
 import * as settings from "../src/team/settings.ts";
 import * as team from "../src/team/team.ts";
-import { type Harness, app, configFile, makeHarness, postgres, report } from "./team-harness.ts";
+import {
+  type Harness,
+  app,
+  configFile,
+  fakeTemplates,
+  makeHarness,
+  postgres,
+  report,
+} from "./team-harness.ts";
 
 const REPO = "acme/api";
 const ACCOUNT = "0123456789abcdef0123456789abcdef";
@@ -19,8 +28,8 @@ const ref = (r: string): EnvVarSpec => ({
   containers: [],
 });
 
-const setup = async (options: { cloudflare?: boolean } = {}) => {
-  const h = await makeHarness();
+const setup = async (options: { cloudflare?: boolean; templates?: TemplatesApi } = {}) => {
+  const h = await makeHarness(options.templates ? { templates: options.templates } : {});
   await h.run(team.init({ teamId: "t_1", name: "Acme" }));
   if (options.cloudflare !== false) {
     await h.run(settings.setCloudflare({ apiToken: "cf-secret-token", accountId: ACCOUNT }));
@@ -408,6 +417,79 @@ describe("services", () => {
     expect(h.fetched.filter((u) => u.includes("service-templates")).length).toBe(fetches + 1);
     expect(latest(h).status).toBe("applying");
     expect(h.fetched[0]).toBe("https://cdn.coollabs.io/coolify/service-templates-latest.json");
+  });
+
+  test("Compose variables without a default hold the plan as missing variables", async () => {
+    const { h, link } = await setup();
+    const compose = JSON.stringify({
+      services: { web: { image: "web:1", port: 80 } },
+      required: ["ADMIN_EMAIL"],
+    });
+    const service = {
+      type: "service" as const,
+      key: "site",
+      compose,
+      services: { web: { domains: ["https://site.acme.com", "https://site.acme.com/api"] } },
+      env: { ADMIN_EMAIL: required },
+      memory: { defaultMb: 256, perService: {} },
+    };
+    await push(h, { site: service });
+    expect(latest(h).status).toBe("awaiting_approval");
+    expect(latest(h).error).toContain("site.ADMIN_EMAIL");
+    await h.run(
+      team.setVariable({
+        scope: "resource",
+        linkId: link.id,
+        environment: "production",
+        resourceKey: "site",
+        key: "ADMIN_EMAIL",
+        value: "ops@acme.com",
+      }),
+    );
+    expect(latest(h).status).toBe("applying");
+    // Two routes on one host: one claim, one CNAME, two ingress rules.
+    expect([...h.directory.claims.keys()]).toEqual(["site.acme.com"]);
+    expect(h.cloudflare.ingress.get("tun-a")?.map((r) => r.path ?? "")).toEqual(["", "/api"]);
+    expect(h.store.domains().map((d) => `${d.hostname}${d.path}`)).toEqual([
+      "site.acme.com",
+      "site.acme.com/api",
+    ]);
+    const status = await h.run(team.status);
+    expect(status.resources).toHaveLength(0);
+    await finishAll(h);
+    expect((await h.run(team.status)).resources[0]!.domains).toEqual(["site.acme.com"]);
+  });
+
+  test("the template slug is passed to analyzeCompose and compileService", async () => {
+    const slugs: Array<string | undefined> = [];
+    const { h } = await setup({
+      templates: {
+        ...fakeTemplates,
+        analyzeCompose: (yaml, port, options) => {
+          slugs.push(options?.slug);
+          return fakeTemplates.analyzeCompose(yaml, port, options);
+        },
+        compileService: (input) => {
+          slugs.push(input.slug);
+          return fakeTemplates.compileService(input);
+        },
+      },
+    });
+    const compose = JSON.stringify({ services: { authentik: { image: "a:1", port: 9000 } } });
+    h.setCatalog({ authentik: { compose: btoa(compose), port: "9000" } });
+    await push(h, {
+      auth: {
+        type: "service",
+        key: "auth",
+        template: "authentik",
+        services: {},
+        env: {},
+        memory: { defaultMb: 256, perService: {} },
+      },
+    });
+    expect(latest(h).status).toBe("applying");
+    // Plan (missing check), apply analysis, compile.
+    expect(slugs).toEqual(["authentik", "authentik", "authentik"]);
   });
 
   test("unsupported compose fails the plan", async () => {

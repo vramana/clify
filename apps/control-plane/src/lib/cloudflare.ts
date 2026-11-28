@@ -17,17 +17,40 @@ export interface CloudflareCredentials {
 export interface IngressRoute {
   readonly hostname: string;
   readonly hostPort: number;
+  /** Path prefix, e.g. "/v1". Absent = the whole host. */
+  readonly path?: string;
 }
+
+const escapeRegex = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/** cloudflared matches `path` as a regular expression; anchor it as a prefix on a segment boundary. */
+export const pathPattern = (prefix: string): string =>
+  `^${escapeRegex(prefix.replace(/\/+$/, ""))}(/.*)?$`;
 
 const API = "https://api.cloudflare.com/client/v4";
 
-/** Tunnel configuration body: one rule per hostname, then the mandatory catch-all. */
+/**
+ * Tunnel configuration body: one rule per hostname (and path), then the mandatory catch-all.
+ * cloudflared takes the first matching rule, so within a hostname the longest path comes first
+ * and the whole-host rule last.
+ */
 export const ingressBody = (routes: ReadonlyArray<IngressRoute>) => ({
   config: {
     ingress: [
       ...[...routes]
-        .sort((a, b) => a.hostname.localeCompare(b.hostname))
-        .map((r) => ({ hostname: r.hostname, service: `http://127.0.0.1:${r.hostPort}` })),
+        .sort(
+          (a, b) =>
+            a.hostname.localeCompare(b.hostname) ||
+            (b.path ?? "").length - (a.path ?? "").length ||
+            (a.path ?? "").localeCompare(b.path ?? ""),
+        )
+        .map((r) => ({
+          hostname: r.hostname,
+          ...(r.path === undefined || r.path === "" || r.path === "/"
+            ? {}
+            : { path: pathPattern(r.path) }),
+          service: `http://127.0.0.1:${r.hostPort}`,
+        })),
       { service: "http_status:404" },
     ],
   },

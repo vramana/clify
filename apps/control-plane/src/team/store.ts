@@ -49,8 +49,9 @@ export const MIGRATIONS: ReadonlyArray<string> = [
      host TEXT NOT NULL, port INTEGER NOT NULL, internal_url TEXT NOT NULL,
      PRIMARY KEY (link_id, environment, resource_key));
    CREATE TABLE domains (
-     hostname TEXT PRIMARY KEY, link_id TEXT NOT NULL, environment TEXT NOT NULL,
-     resource_key TEXT NOT NULL, server_id TEXT NOT NULL, host_port INTEGER NOT NULL);
+     hostname TEXT NOT NULL, path TEXT NOT NULL, link_id TEXT NOT NULL,
+     environment TEXT NOT NULL, resource_key TEXT NOT NULL, server_id TEXT NOT NULL,
+     host_port INTEGER NOT NULL, PRIMARY KEY (hostname, path));
    CREATE TABLE s3_storages (
      name TEXT PRIMARY KEY, endpoint TEXT NOT NULL, region TEXT NOT NULL, bucket TEXT NOT NULL,
      access_key_id TEXT NOT NULL, secret TEXT NOT NULL, path_style INTEGER NOT NULL);
@@ -130,6 +131,8 @@ export interface OpRecord {
 
 export interface DomainRecord {
   readonly hostname: string;
+  /** Path prefix of a path-routed template, "" for the whole host. */
+  readonly path: string;
   readonly linkId: string;
   readonly environment: string;
   readonly resourceKey: string;
@@ -632,6 +635,7 @@ export class Store {
   // domains ------------------------------------------------------------------
   private toDomain = (r: Row): DomainRecord => ({
     hostname: str(r.hostname),
+    path: str(r.path),
     linkId: str(r.link_id),
     environment: str(r.environment),
     resourceKey: str(r.resource_key),
@@ -639,12 +643,13 @@ export class Store {
     hostPort: num(r.host_port),
   });
   domains(): DomainRecord[] {
-    return this.all("SELECT * FROM domains ORDER BY hostname").map(this.toDomain);
+    return this.all("SELECT * FROM domains ORDER BY hostname, path").map(this.toDomain);
   }
   putDomain(d: DomainRecord): void {
     this.run(
-      "INSERT OR REPLACE INTO domains (hostname, link_id, environment, resource_key, server_id, host_port) VALUES (?, ?, ?, ?, ?, ?)",
+      "INSERT OR REPLACE INTO domains (hostname, path, link_id, environment, resource_key, server_id, host_port) VALUES (?, ?, ?, ?, ?, ?, ?)",
       d.hostname,
+      d.path,
       d.linkId,
       d.environment,
       d.resourceKey,
@@ -652,8 +657,8 @@ export class Store {
       d.hostPort,
     );
   }
-  deleteDomain(hostname: string): void {
-    this.run("DELETE FROM domains WHERE hostname = ?", hostname);
+  deleteDomain(hostname: string, path: string): void {
+    this.run("DELETE FROM domains WHERE hostname = ? AND path = ?", hostname, path);
   }
 
   // s3 -----------------------------------------------------------------------

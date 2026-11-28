@@ -147,11 +147,15 @@ interface Claimed {
 const routesOf = (domains: ReadonlyArray<DomainRecord>, serverId: ServerId): IngressRoute[] =>
   domains
     .filter((d) => d.serverId === serverId)
-    .map((d) => ({ hostname: d.hostname, hostPort: d.hostPort }));
+    .map((d) => ({
+      hostname: d.hostname,
+      hostPort: d.hostPort,
+      ...(d.path === "" ? {} : { path: d.path }),
+    }));
 
 const sameRoutes = (a: ReadonlyArray<IngressRoute>, b: ReadonlyArray<IngressRoute>) => {
   const key = (r: ReadonlyArray<IngressRoute>) =>
-    JSON.stringify([...r].map((x) => `${x.hostname}=${x.hostPort}`).sort());
+    JSON.stringify([...r].map((x) => `${x.hostname}${x.path ?? ""}=${x.hostPort}`).sort());
   return key(a) === key(b);
 };
 
@@ -446,8 +450,9 @@ const prepare = (revision: RevisionRecord, link: Link, claimed: Claimed) =>
         const composeText = compose;
         const fail = (e: { message: string; subject?: string }) =>
           teamError(`resource ${key}: ${e.subject ? `${e.subject}: ` : ""}${e.message}`);
+        const slug = service.template;
         const analysis = yield* templates
-          .analyzeCompose(composeText, defaultPort)
+          .analyzeCompose(composeText, defaultPort, slug === undefined ? {} : { slug })
           .pipe(Effect.mapError(fail));
         if (analysis.unsupported.length > 0) {
           return yield* teamError(
@@ -463,6 +468,12 @@ const prepare = (revision: RevisionRecord, link: Link, claimed: Claimed) =>
           ),
         );
         const variables = yield* resolveFor(key, service);
+        const unset = analysis.required.filter(
+          (v) => variables.env[v] === undefined && variables.secretEnv[v] === undefined,
+        );
+        if (unset.length > 0) {
+          return yield* teamError(`resource ${key} is missing variables: ${unset.join(", ")}`);
+        }
         const envBy: Record<string, Record<string, string>> = {};
         const secretBy: Record<string, Record<string, string>> = {};
         for (const [name, spec] of Object.entries(service.env)) {
@@ -483,6 +494,7 @@ const prepare = (revision: RevisionRecord, link: Link, claimed: Claimed) =>
             revision: revision.id,
             compose: composeText,
             ...(defaultPort === undefined ? {} : { defaultPort }),
+            ...(slug === undefined ? {} : { slug }),
             stored,
             domains: Object.fromEntries(
               Object.entries(service.services).map(([svc, o]) => [svc, o.domains]),
@@ -492,7 +504,8 @@ const prepare = (revision: RevisionRecord, link: Link, claimed: Claimed) =>
             memory: service.memory,
             hostPort: (svc, port) =>
               ports.find((p) => p.container === svc && p.containerPort === port)?.hostPort ?? 0,
-            generate: runtime.random,
+            // Templates want letters and digits for every kind except hex.
+            generate: (kind, length) => runtime.random(kind === "hex" ? "hex" : "password", length),
           })
           .pipe(Effect.mapError(fail));
         for (const [n, value] of Object.entries(compiled.generated)) {
@@ -502,6 +515,7 @@ const prepare = (revision: RevisionRecord, link: Link, claimed: Claimed) =>
           key,
           compiled.routes.map((r) => ({
             hostname: r.hostname.toLowerCase(),
+            path: r.path ?? "",
             linkId: link.id,
             environment,
             resourceKey: key,
@@ -543,6 +557,7 @@ const prepare = (revision: RevisionRecord, link: Link, claimed: Claimed) =>
         }
         domainRows.push({
           hostname,
+          path: "",
           linkId: link.id,
           environment,
           resourceKey: key,
@@ -615,23 +630,37 @@ const prepare = (revision: RevisionRecord, link: Link, claimed: Claimed) =>
     const owned = (d: DomainRecord) =>
       d.linkId === link.id && d.environment === environment && touched.has(d.resourceKey);
     const next = [...current.filter((d) => !owned(d)), ...[...toPersist.domains.values()].flat()];
-    const seen = new Map<string, DomainRecord>();
+    // A hostname belongs to one resource; that resource may route several paths on it.
+    const owner = new Map<string, DomainRecord>();
+    const routeKeys = new Set<string>();
     for (const d of next) {
-      const other = seen.get(d.hostname);
-      if (other) {
+      const other = owner.get(d.hostname);
+      const same =
+        other &&
+        other.linkId === d.linkId &&
+        other.environment === d.environment &&
+        other.resourceKey === d.resourceKey;
+      if (other && !same) {
         return yield* teamError(
           `domain ${d.hostname} is used by both ${other.resourceKey} and ${d.resourceKey}`,
         );
       }
-      seen.set(d.hostname, d);
+      const routeKey = `${d.hostname}${d.path}`;
+      if (routeKeys.has(routeKey)) {
+        return yield* teamError(`domain ${routeKey} is routed twice by ${d.resourceKey}`);
+      }
+      routeKeys.add(routeKey);
+      owner.set(d.hostname, d);
     }
     const before = new Map(current.map((d) => [d.hostname, d]));
-    const added = next.filter((d) => !before.has(d.hostname));
-    const moved = next.filter((d) => {
+    const added = [...owner.values()].filter((d) => !before.has(d.hostname));
+    const moved = [...owner.values()].filter((d) => {
       const prev = before.get(d.hostname);
       return prev !== undefined && prev.serverId !== d.serverId;
     });
-    const dropped = current.filter((d) => !seen.has(d.hostname));
+    // Rows that go away, and the hostnames that are no longer used at all.
+    const dropped = current.filter((d) => !routeKeys.has(`${d.hostname}${d.path}`));
+    const droppedHosts = [...new Set(dropped.map((d) => d.hostname))].filter((h) => !owner.has(h));
 
     const affectedServers = new Set<ServerId>();
     for (const id of new Set([...current, ...next].map((d) => d.serverId))) {
@@ -672,7 +701,7 @@ const prepare = (revision: RevisionRecord, link: Link, claimed: Claimed) =>
       }
     }
 
-    return { commands, toPersist, dropped, removals, renamedFrom, creds, next, teamId };
+    return { commands, toPersist, dropped, droppedHosts, removals, renamedFrom, creds, teamId };
   });
 
 /** Applies a revision that passed planning (and approval, if it needed one). */
@@ -746,7 +775,7 @@ export const applyRevision = (revisionId: string): TeamEffect<void> =>
       for (const c of sealedConnections) {
         store.putConnection(link.id, revision.environment, c.key, c.connection);
       }
-      for (const d of dropped) store.deleteDomain(d.hostname);
+      for (const d of dropped) store.deleteDomain(d.hostname, d.path);
       for (const [, rows] of toPersist.domains) {
         for (const row of rows) store.putDomain(row);
       }
@@ -793,18 +822,16 @@ export const applyRevision = (revisionId: string): TeamEffect<void> =>
         Effect.ignore,
       );
     }
-    if (dropped.length > 0) {
+    const { droppedHosts } = prepared.success;
+    if (droppedHosts.length > 0) {
       const creds = prepared.success.creds;
       if (creds) {
-        for (const d of dropped) {
-          yield* cloudflareCall((cf) => cf.deleteCname(creds, d.hostname)).pipe(Effect.ignore);
+        for (const hostname of droppedHosts) {
+          yield* cloudflareCall((cf) => cf.deleteCname(creds, hostname)).pipe(Effect.ignore);
         }
       }
       yield* rpc("release domains", () =>
-        directory.releaseDomains(
-          prepared.success.teamId,
-          dropped.map((d) => d.hostname),
-        ),
+        directory.releaseDomains(prepared.success.teamId, droppedHosts),
       ).pipe(Effect.ignore);
     }
 

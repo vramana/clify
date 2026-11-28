@@ -217,6 +217,7 @@ export const fakeTemplates: TemplatesApi = {
       try: () => {
         const parsed = JSON.parse(yaml) as {
           services: Record<string, { image: string; port?: number; socket?: boolean }>;
+          required?: string[];
         };
         return {
           services: Object.entries(parsed.services).map(([name, s]) => ({
@@ -227,6 +228,8 @@ export const fakeTemplates: TemplatesApi = {
           unsupported: Object.entries(parsed.services)
             .filter(([, s]) => s.socket)
             .map(([n]) => `${n} mounts the container socket`),
+          warnings: [],
+          required: parsed.required ?? [],
         };
       },
       catch: () => new TemplateError({ message: "invalid compose" }),
@@ -245,11 +248,13 @@ export const fakeTemplates: TemplatesApi = {
         const port = parsed.services[service]?.port ?? input.defaultPort;
         if (!port) return yield* new TemplateError({ message: "no port", subject: service });
         for (const url of hostnames) {
+          const parsedUrl = new URL(url);
           routes.push({
-            hostname: new URL(url).hostname,
+            hostname: parsedUrl.hostname,
             service,
             containerPort: port,
             hostPort: input.hostPort(service, port),
+            ...(parsedUrl.pathname === "/" ? {} : { path: parsedUrl.pathname }),
           });
         }
       }
@@ -463,7 +468,7 @@ export class FakeServer implements ServerApi {
 
 export const MASTER_KEY = btoa(String.fromCharCode(...new Uint8Array(32).fill(3)));
 
-export const makeHarness = async () => {
+export const makeHarness = async (options: { templates?: TemplatesApi } = {}) => {
   const storage = memoryStorage();
   const store: Store = openStore(storage);
   const box = await secretBox(MASTER_KEY);
@@ -519,7 +524,7 @@ export const makeHarness = async () => {
     github,
     cloudflare,
     config: fakeConfig,
-    templates: fakeTemplates,
+    templates: options.templates ?? fakeTemplates,
   });
 
   return {

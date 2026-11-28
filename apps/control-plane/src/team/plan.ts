@@ -1,11 +1,18 @@
 /** Pushes and pull requests -> revisions and plans; approvals and held revisions. */
-import type { ApplicationResource, Change, ConfigError, ResolvedEnvironment } from "@clify/config";
+import type {
+  ApplicationResource,
+  Change,
+  ConfigError,
+  ResolvedEnvironment,
+  ServiceResource,
+} from "@clify/config";
 import { Effect } from "effect";
 import type { ChangeSummary, Link, PullRequestEvent, PushEvent, UserId } from "../contracts.ts";
 import { Github, normalizeRepository } from "../lib/github.ts";
 import { applyRevision, commitStatus, deployKeys } from "./apply.ts";
 import { KV, jsonOr, type TeamEffect } from "./common.ts";
-import { ConfigLib, Runtime, TeamContext, teamError } from "./services.ts";
+import { templateEntry } from "./catalog.ts";
+import { ConfigLib, Runtime, TeamContext, TemplatesLib, teamError } from "./services.ts";
 import type { RevisionRecord } from "./store.ts";
 import { variableContext } from "./variables.ts";
 
@@ -60,6 +67,30 @@ export const appsBuiltFrom = (
     .map((app) => app.key);
 
 /**
+ * Variables a service's Compose file requires (`${X:?}`). A template or Compose problem is
+ * not reported here: the apply fails with the real error.
+ */
+const composeRequired = (service: ServiceResource) =>
+  Effect.gen(function* () {
+    const templates = yield* TemplatesLib;
+    let compose = service.compose;
+    let port: number | undefined;
+    if (service.template !== undefined) {
+      const entry = yield* templateEntry(service.template);
+      compose = entry.compose;
+      port = entry.port;
+    }
+    if (compose === undefined) return [];
+    const slug = service.template;
+    const analysis = yield* templates.analyzeCompose(
+      compose,
+      port,
+      slug === undefined ? {} : { slug },
+    );
+    return analysis.required;
+  }).pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []));
+
+/**
  * Missing variables per resource of the environment, stored for the status page. Returns
  * the ones of resources this revision deploys, as `<resourceKey>.<VAR>`.
  */
@@ -81,7 +112,14 @@ export const computeMissing = (
         resources: revision.resolved.resources,
         planOnly: true,
       });
-      const missing = [...config.resolveVariables(resource.env, context).missing];
+      const resolved = config.resolveVariables(resource.env, context);
+      const missing = [...resolved.missing];
+      if (resource.type === "service") {
+        for (const name of yield* composeRequired(resource)) {
+          const set = resolved.env[name] !== undefined || resolved.secretEnv[name] !== undefined;
+          if (!set && !missing.includes(name)) missing.push(name);
+        }
+      }
       if (persist) store.setMissing(linkId, revision.resolved.name, key, missing);
       if (deploying.has(key)) out.push(...missing.map((m) => `${key}.${m}`));
     }

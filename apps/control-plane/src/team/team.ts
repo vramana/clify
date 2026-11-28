@@ -135,7 +135,8 @@ export const status: TeamEffect<TeamStatus> = Effect.gen(function* () {
             d.environment === r.environment &&
             d.resourceKey === r.resource.key,
         )
-        .map((d) => d.hostname),
+        .map((d) => d.hostname)
+        .filter((h, i, all) => all.indexOf(h) === i),
       ...(deployCommand === undefined
         ? {}
         : {

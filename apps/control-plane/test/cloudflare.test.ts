@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { Effect } from "effect";
-import { ingressBody, makeCloudflare, zoneCandidates } from "../src/lib/cloudflare.ts";
+import { ingressBody, makeCloudflare, pathPattern, zoneCandidates } from "../src/lib/cloudflare.ts";
 
 const creds = { apiToken: "cf-token", accountId: "acc" };
 const ok = (result: unknown) => Response.json({ success: true, errors: [], result });
@@ -35,6 +35,22 @@ describe("Cloudflare", () => {
         ],
       },
     });
+  });
+
+  test("path routes: longest path first within a host, whole host last", () => {
+    expect(
+      ingressBody([
+        { hostname: "app.acme.com", hostPort: 1 },
+        { hostname: "app.acme.com", hostPort: 2, path: "/v1" },
+        { hostname: "app.acme.com", hostPort: 3, path: "/v1/realtime" },
+      ]).config.ingress,
+    ).toEqual([
+      { hostname: "app.acme.com", path: "^/v1/realtime(/.*)?$", service: "http://127.0.0.1:3" },
+      { hostname: "app.acme.com", path: "^/v1(/.*)?$", service: "http://127.0.0.1:2" },
+      { hostname: "app.acme.com", service: "http://127.0.0.1:1" },
+      { service: "http_status:404" },
+    ]);
+    expect(pathPattern("/a.b/")).toBe("^/a\\.b(/.*)?$");
   });
 
   test("putIngress PUTs the tunnel configuration", async () => {

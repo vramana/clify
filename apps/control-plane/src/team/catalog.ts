@@ -10,6 +10,7 @@ import { Runtime, TeamContext, TemplatesLib, teamError } from "./services.ts";
 /** What Coolify itself pulls (config/constants.php `services.official`). */
 export const CATALOG_URL = "https://cdn.coollabs.io/coolify/service-templates-latest.json";
 export const CATALOG_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+const RETRY_AFTER_FAILURE_MS = 10 * 60 * 1000;
 
 const refresh = Effect.gen(function* () {
   const { store } = yield* TeamContext;
@@ -39,10 +40,15 @@ export const templateEntry = (slug: string) =>
     const { store } = yield* TeamContext;
     const runtime = yield* Runtime;
     const fetchedAt = Number(store.get(KV.templatesFetchedAt) ?? "0");
-    if (runtime.now() - fetchedAt > CATALOG_MAX_AGE_MS) {
+    const failedAt = Number(store.get(KV.templatesFailedAt) ?? "0");
+    const hasCache = store.get(KV.templatesFetchedAt) !== undefined;
+    const stale = runtime.now() - fetchedAt > CATALOG_MAX_AGE_MS;
+    // With a cached copy, wait a while before retrying a failed refresh.
+    if (stale && !(hasCache && runtime.now() - failedAt < RETRY_AFTER_FAILURE_MS)) {
       const refreshed = yield* Effect.result(refresh);
-      if (refreshed._tag === "Failure" && store.get(KV.templatesFetchedAt) === undefined) {
-        return yield* refreshed.failure;
+      if (refreshed._tag === "Failure") {
+        store.set(KV.templatesFailedAt, String(runtime.now()));
+        if (!hasCache) return yield* refreshed.failure;
       }
     }
     const entry = jsonOr<TemplateEntry | null>(store.template(slug), null);

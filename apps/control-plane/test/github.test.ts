@@ -1,161 +1,378 @@
 import { describe, expect, test } from "bun:test";
-import { generateKeyPairSync, createPublicKey, verify } from "node:crypto";
-import { Effect } from "effect";
-import { fromBase64Url } from "../src/lib/crypto.ts";
-import {
-  importAppKey,
-  makeGithub,
-  normalizeRepository,
-  signAppJwt,
-  tarballUrl,
-} from "../src/lib/github.ts";
+import { Effect, Result } from "effect";
+import { appJwt, appManifest, manifestFormHtml, pemToPkcs8 } from "../src/github/app.ts";
+import { parseWebhook, verifyWebhookSignature } from "../src/github/webhook.ts";
+import { hmacSha256Hex } from "../src/lib/crypto.ts";
+import { PUBLIC_URL, makeTestDirectory, setupOwner } from "./directory-fixtures.ts";
+import { fakeFetch, makeGithubKey, verifyJwt } from "./github-fixtures.ts";
 
-const { privateKey, publicKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
-const pkcs1Pem = privateKey.export({ type: "pkcs1", format: "pem" }).toString();
-const pkcs8Pem = privateKey.export({ type: "pkcs8", format: "pem" }).toString();
+// Trimmed copies of real deliveries: GitHub sends many more fields, which decoding ignores.
+const pushPayload = {
+  ref: "refs/heads/main",
+  before: "6113728f27ae82c7b1a177c8d03f9e96e0adf246",
+  after: "0000000000000000000000000000000000000001",
+  created: false,
+  deleted: false,
+  forced: false,
+  compare: "https://github.com/acme/api/compare/6113728f27ae...000000000001",
+  commits: [{ id: "0000000000000000000000000000000000000001", message: "Fix", distinct: true }],
+  head_commit: { id: "0000000000000000000000000000000000000001" },
+  repository: {
+    id: 1296269,
+    name: "api",
+    full_name: "acme/api",
+    private: true,
+    owner: { login: "acme", id: 1, type: "Organization" },
+    default_branch: "main",
+  },
+  pusher: { name: "ada", email: "ada@example.com" },
+  sender: { login: "ada", id: 2 },
+  installation: { id: 42, node_id: "MDIzOkludGVncmF0aW9uSW5zdGFsbGF0aW9uNDI=" },
+};
 
-const decodeJson = (part: string) => JSON.parse(new TextDecoder().decode(fromBase64Url(part)));
+const pullRequestPayload = (overrides: { action?: string; headRepo?: string | null } = {}) => ({
+  action: overrides.action ?? "opened",
+  number: 7,
+  pull_request: {
+    id: 1,
+    number: 7,
+    state: "open",
+    title: "Add healthcheck",
+    head: {
+      label: "acme:feature",
+      ref: "feature",
+      sha: "abc123",
+      repo:
+        overrides.headRepo === null
+          ? null
+          : { full_name: overrides.headRepo ?? "acme/api", name: "api" },
+    },
+    base: { label: "acme:main", ref: "main", sha: "def456", repo: { full_name: "acme/api" } },
+  },
+  repository: { id: 1296269, full_name: "acme/api", name: "api" },
+  sender: { login: "ada" },
+  installation: { id: 42 },
+});
 
-describe("App JWT", () => {
-  test("signs RS256 with a PKCS#1 key wrapped into PKCS#8", async () => {
-    expect(pkcs1Pem).toContain("BEGIN RSA PRIVATE KEY");
-    const key = await importAppKey(pkcs1Pem);
-    const jwt = await signAppJwt(1234, key, 1_700_000_000);
-    const [header, payload, signature] = jwt.split(".") as [string, string, string];
-    expect(decodeJson(header)).toEqual({ alg: "RS256", typ: "JWT" });
-    expect(decodeJson(payload)).toEqual({ iat: 1_699_999_940, exp: 1_700_000_540, iss: "1234" });
-    const ok = verify(
-      "RSA-SHA256",
-      new TextEncoder().encode(`${header}.${payload}`),
-      createPublicKey(publicKey.export({ type: "spki", format: "pem" })),
-      fromBase64Url(signature),
+const installationPayload = (action: string) => ({
+  action,
+  installation: {
+    id: 42,
+    account: { login: "acme", id: 1, type: "Organization" },
+    repository_selection: "selected",
+    app_id: 9,
+    app_slug: "clify-abcd",
+  },
+  repositories: [{ id: 1, name: "api", full_name: "acme/api", private: true }],
+  sender: { login: "ada" },
+});
+
+describe("webhook signature", () => {
+  test("accepts the GitHub HMAC and rejects anything else", async () => {
+    const body = JSON.stringify(pushPayload);
+    const good = `sha256=${await hmacSha256Hex("s3cret", body)}`;
+    expect(await verifyWebhookSignature("s3cret", body, good)).toBe(true);
+    expect(
+      await verifyWebhookSignature("s3cret", body, good.toUpperCase().replace("SHA256", "sha256")),
+    ).toBe(true);
+    expect(await verifyWebhookSignature("other", body, good)).toBe(false);
+    expect(await verifyWebhookSignature("s3cret", `${body} `, good)).toBe(false);
+    expect(await verifyWebhookSignature("s3cret", body, good.replace("sha256=", "sha1="))).toBe(
+      false,
     );
-    expect(ok).toBe(true);
-  });
-
-  test("accepts PKCS#8 PEM too and rejects garbage", async () => {
-    await importAppKey(pkcs8Pem);
-    expect(importAppKey("not a key")).rejects.toThrow();
+    expect(await verifyWebhookSignature("s3cret", body, null)).toBe(false);
   });
 });
 
-const json = (status: number, body: unknown) =>
-  new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+describe("webhook parsing", () => {
+  const parse = (event: string, payload: unknown) => {
+    const result = parseWebhook(event, payload);
+    if (Result.isFailure(result)) throw new Error(result.failure);
+    return result.success;
+  };
 
-const client = (handler: (url: string, init: RequestInit) => Response) => {
-  const calls: Array<{ url: string; method: string; body?: unknown; auth: string }> = [];
-  let now = 1_700_000_000_000;
-  const github = makeGithub({
-    fetch: async (url, init = {}) => {
-      const headers = init.headers as Record<string, string>;
-      calls.push({
-        url,
-        method: init.method ?? "GET",
-        auth: headers.authorization ?? "",
-        ...(init.body ? { body: JSON.parse(String(init.body)) } : {}),
-      });
-      return handler(url, init);
-    },
-    credentials: async () => ({
-      appId: 1,
-      slug: "clify",
-      privateKeyPem: pkcs1Pem,
-      webhookSecret: "x",
-    }),
-    now: () => now,
-  });
-  return { github, calls, advance: (ms: number) => (now += ms) };
-};
-
-const tokenResponse = (expiresAt: number) =>
-  json(201, { token: "ghs_abc", expires_at: new Date(expiresAt).toISOString() });
-
-describe("GitHub client", () => {
-  test("installation tokens are repository and permission scoped, and cached", async () => {
-    const { github, calls, advance } = client(() => tokenResponse(1_700_003_600_000));
-    const request = { repositories: ["Acme/API"], permissions: { contents: "read" as const } };
-    const token = await Effect.runPromise(github.installationToken(42, request));
-    expect(token.token).toBe("ghs_abc");
-    expect(calls[0]).toMatchObject({
-      url: "https://api.github.com/app/installations/42/access_tokens",
-      method: "POST",
-      body: { repositories: ["api"], permissions: { contents: "read" } },
-    });
-    expect(calls[0]!.auth).toMatch(/^Bearer ey/);
-    await Effect.runPromise(github.installationToken(42, request));
-    expect(calls).toHaveLength(1);
-    advance(56 * 60 * 1000); // within 5 minutes of expiry
-    await Effect.runPromise(github.installationToken(42, request));
-    expect(calls).toHaveLength(2);
-  });
-
-  test("file contents are decoded; 404 is null", async () => {
-    const { github } = client((url) => {
-      if (url.includes("access_tokens")) return tokenResponse(1_800_000_000_000);
-      if (url.includes("missing.json")) return json(404, { message: "Not Found" });
-      return json(200, { type: "file", encoding: "base64", content: btoa('{"version":1}') });
-    });
-    expect(await Effect.runPromise(github.fileAt(1, "acme/api", "coolify.json", "abc"))).toBe(
-      '{"version":1}',
-    );
-    expect(await Effect.runPromise(github.fileAt(1, "acme/api", "missing.json", "abc"))).toBeNull();
-  });
-
-  test("unexpected responses fail with GithubError", async () => {
-    const { github } = client((url) =>
-      url.includes("access_tokens") ? tokenResponse(1_800_000_000_000) : json(200, { nope: 1 }),
-    );
-    const result = await Effect.runPromise(Effect.result(github.defaultBranch(1, "acme/api")));
-    expect(result._tag).toBe("Failure");
-  });
-
-  test("commit status", async () => {
-    const { github, calls } = client((url) =>
-      url.includes("access_tokens") ? tokenResponse(1_800_000_000_000) : json(201, {}),
-    );
-    await Effect.runPromise(
-      github.setCommitStatus(1, "acme/api", "abc", {
-        state: "pending",
-        description: "Applying",
-        targetUrl: "https://clify.test/approvals#rev_1",
-        context: "clify/production",
-      }),
-    );
-    expect(calls[0]!.body).toMatchObject({ permissions: { statuses: "write" } });
-    expect(calls[1]).toMatchObject({
-      url: "https://api.github.com/repos/acme/api/statuses/abc",
-      method: "POST",
-      auth: "token ghs_abc",
-      body: {
-        state: "pending",
-        target_url: "https://clify.test/approvals#rev_1",
-        context: "clify/production",
+  test("branch push", () => {
+    expect(parse("push", pushPayload)).toEqual({
+      kind: "push",
+      event: {
+        installationId: 42,
+        repository: "acme/api",
+        branch: "main",
+        after: pushPayload.after,
+        before: pushPayload.before,
+        deleted: false,
       },
     });
-  });
-
-  test("PR comment: created once, then updated by marker", async () => {
-    const comments: Array<{ id: number; body: string }> = [{ id: 1, body: "unrelated" }];
-    const { github, calls } = client((url, init) => {
-      if (url.includes("access_tokens")) return tokenResponse(1_800_000_000_000);
-      if (init.method === "GET") return json(200, comments);
-      const body = JSON.parse(String(init.body)).body as string;
-      if (init.method === "POST") comments.push({ id: 2, body });
-      else comments[1] = { id: 2, body };
-      return json(200, { id: 2 });
+    expect(parse("push", { ...pushPayload, ref: "refs/heads/feature/x" })).toMatchObject({
+      event: { branch: "feature/x" },
     });
-    await Effect.runPromise(github.upsertPullRequestComment(1, "acme/api", 5, "<!-- m -->", "one"));
-    await Effect.runPromise(github.upsertPullRequestComment(1, "acme/api", 5, "<!-- m -->", "two"));
-    const writes = calls.filter((c) => c.method !== "GET" && !c.url.includes("access_tokens"));
-    expect(writes.map((c) => [c.method, c.url])).toEqual([
-      ["POST", "https://api.github.com/repos/acme/api/issues/5/comments"],
-      ["PATCH", "https://api.github.com/repos/acme/api/issues/comments/2"],
-    ]);
-    expect(comments[1]!.body).toBe("<!-- m -->\ntwo");
   });
 
-  test("helpers", () => {
-    expect(normalizeRepository("https://github.com/Acme/API.git")).toBe("acme/api");
-    expect(tarballUrl("acme/api", "abc")).toBe("https://api.github.com/repos/acme/api/tarball/abc");
+  test("tag pushes, deleted branches and pushes without an installation are ignored", () => {
+    expect(parse("push", { ...pushPayload, ref: "refs/tags/v1" }).kind).toBe("ignored");
+    expect(parse("push", { ...pushPayload, deleted: true }).kind).toBe("ignored");
+    const { installation: _, ...noInstallation } = pushPayload;
+    expect(parse("push", noInstallation).kind).toBe("ignored");
+  });
+
+  test("malformed payloads fail", () => {
+    expect(Result.isFailure(parseWebhook("push", { ref: 1 }))).toBe(true);
+    expect(Result.isFailure(parseWebhook("pull_request", {}))).toBe(true);
+    expect(Result.isFailure(parseWebhook("installation", { action: "created" }))).toBe(true);
+  });
+
+  test("same-repository pull requests", () => {
+    expect(parse("pull_request", pullRequestPayload())).toEqual({
+      kind: "pull_request",
+      event: {
+        installationId: 42,
+        repository: "acme/api",
+        number: 7,
+        headSha: "abc123",
+        baseBranch: "main",
+        action: "opened",
+      },
+    });
+    for (const action of ["synchronize", "reopened"]) {
+      expect(parse("pull_request", pullRequestPayload({ action })).kind).toBe("pull_request");
+    }
+    expect(parse("pull_request", pullRequestPayload({ action: "closed" })).kind).toBe("ignored");
+    expect(parse("pull_request", pullRequestPayload({ headRepo: "mallory/api" })).kind).toBe(
+      "ignored",
+    );
+    expect(parse("pull_request", pullRequestPayload({ headRepo: null })).kind).toBe("ignored");
+  });
+
+  test("installations", () => {
+    expect(parse("installation", installationPayload("created"))).toEqual({
+      kind: "installation",
+      action: "upsert",
+      installationId: 42,
+      account: "acme",
+    });
+    expect(parse("installation", installationPayload("deleted"))).toMatchObject({
+      action: "delete",
+    });
+    expect(parse("installation", installationPayload("suspend")).kind).toBe("ignored");
+    expect(parse("installation_repositories", installationPayload("added"))).toMatchObject({
+      action: "upsert",
+    });
+  });
+
+  test("unknown events are ignored", () => {
+    expect(parse("ping", { zen: "Keep it logically awesome." }).kind).toBe("ignored");
+  });
+});
+
+describe("GitHub App", () => {
+  test("manifest", () => {
+    expect(appManifest(PUBLIC_URL, "clify-1")).toEqual({
+      name: "clify-1",
+      url: PUBLIC_URL,
+      hook_attributes: { url: `${PUBLIC_URL}/webhooks/github`, active: true },
+      redirect_url: `${PUBLIC_URL}/github/callback`,
+      setup_url: `${PUBLIC_URL}/github/installed`,
+      setup_on_update: true,
+      public: false,
+      default_permissions: {
+        contents: "read",
+        statuses: "write",
+        pull_requests: "write",
+        metadata: "read",
+      },
+      default_events: ["push", "pull_request"],
+    });
+    const html = manifestFormHtml(PUBLIC_URL, "clify-1", "st<ate");
+    expect(html).toContain('action="https://github.com/settings/apps/new?state=st%3Cate"');
+    expect(html).toContain("&quot;setup_on_update&quot;:true");
+    expect(html).not.toContain('"setup_on_update"');
+  });
+
+  test("PKCS#1 keys are wrapped into PKCS#8 and sign a verifiable App JWT", async () => {
+    const key = await makeGithubKey();
+    expect(pemToPkcs8(key.pkcs1Pem)).toEqual(pemToPkcs8(key.pkcs8Pem));
+    const now = Date.UTC(2026, 10, 28);
+    const jwt = await Effect.runPromise(appJwt(123, key.pkcs1Pem, now));
+    const { header, payload } = await verifyJwt(jwt, key.publicKey);
+    expect(header).toEqual({ alg: "RS256", typ: "JWT" });
+    expect(payload).toEqual({ iat: now / 1000 - 60, exp: now / 1000 + 480, iss: "123" });
+    expect(() => pemToPkcs8("nope")).toThrow();
+  });
+});
+
+describe("Directory GitHub flows", () => {
+  const setup = async () => {
+    const key = await makeGithubKey();
+    const github = fakeFetch({
+      "POST https://api.github.com/app-manifests/the-code/conversions": () =>
+        Response.json(
+          {
+            id: 9,
+            slug: "clify-abcd",
+            pem: key.pkcs1Pem,
+            webhook_secret: "hook-secret",
+            client_id: "Iv1.x",
+            client_secret: "y",
+            owner: { login: "acme" },
+          },
+          { status: 201 },
+        ),
+      "GET https://api.github.com/app/installations/42": () =>
+        Response.json({ id: 42, account: { login: "acme" } }),
+      "PATCH https://api.github.com/app/hook/config": () => Response.json({ content_type: "json" }),
+    });
+    const ctx = makeTestDirectory({ fetch: github.fetch });
+    const owner = await setupOwner(ctx.directory);
+    return { ...ctx, owner, github, key };
+  };
+
+  const stateOf = (html: string) =>
+    decodeURIComponent(/state=([^"&]+)/.exec(html)![1]!.replaceAll("&amp;", "&"));
+
+  test("manifest setup, callback, install and webhook verification", async () => {
+    const { directory, owner, github, storage, key } = await setup();
+    expect(await directory.githubAppStatus()).toEqual({ configured: false });
+
+    const page = await directory.githubSetup({ userId: owner.userId, teamId: owner.teamId });
+    if (!page.ok) throw new Error(page.error);
+    const state = stateOf(page.html);
+
+    expect(
+      await directory.githubCallback({ userId: "u_other", code: "the-code", state }),
+    ).toMatchObject({ ok: false, status: 400 });
+    // The failed attempt burned the state.
+    expect(
+      await directory.githubCallback({ userId: owner.userId, code: "the-code", state }),
+    ).toMatchObject({ ok: false, status: 400 });
+
+    const page2 = await directory.githubSetup({ userId: owner.userId, teamId: owner.teamId });
+    if (!page2.ok) throw new Error(page2.error);
+    expect(
+      await directory.githubCallback({
+        userId: owner.userId,
+        code: "the-code",
+        state: stateOf(page2.html),
+      }),
+    ).toEqual({ ok: true });
+
+    expect(await directory.githubAppStatus()).toEqual({
+      configured: true,
+      slug: "clify-abcd",
+      appId: 9,
+      installUrl: `${PUBLIC_URL}/github/install`,
+    });
+    expect(await directory.githubApp()).toEqual({
+      appId: 9,
+      slug: "clify-abcd",
+      privateKeyPem: key.pkcs1Pem,
+      webhookSecret: "hook-secret",
+    });
+    const raw = JSON.stringify(storage.sql.exec("SELECT * FROM github_app").toArray());
+    expect(raw).not.toContain("hook-secret");
+    expect(raw).not.toContain("PRIVATE KEY");
+    expect(
+      await directory.githubSetup({ userId: owner.userId, teamId: owner.teamId }),
+    ).toMatchObject({ ok: false, status: 409 });
+
+    const body = '{"zen":"hi"}';
+    const signature = `sha256=${await hmacSha256Hex("hook-secret", body)}`;
+    expect(await directory.verifyGithubWebhook(body, signature)).toBe(true);
+    expect(await directory.verifyGithubWebhook(body, "sha256=00")).toBe(false);
+
+    const start = await directory.githubInstallStart({
+      userId: owner.userId,
+      teamId: owner.teamId,
+    });
+    if (!start.ok) throw new Error(start.error);
+    expect(start.redirect).toStartWith(
+      "https://github.com/apps/clify-abcd/installations/new?state=",
+    );
+    const installState = decodeURIComponent(start.redirect.split("state=")[1]!);
+    expect(
+      await directory.githubInstalled({
+        userId: owner.userId,
+        installationId: 42,
+        state: installState,
+      }),
+    ).toEqual({ ok: true });
+    const jwtCall = github.calls.find((c) => c.url.endsWith("/app/installations/42"))!;
+    const jwt = jwtCall.headers.get("Authorization")!.replace("Bearer ", "");
+    expect((await verifyJwt(jwt, key.publicKey)).payload.iss).toBe("9");
+
+    expect(await directory.teamForInstallation(42)).toBe(owner.teamId);
+    expect(await directory.listInstallations(owner.teamId)).toEqual([
+      { installationId: 42, account: "acme" },
+    ]);
+    expect(
+      await directory.githubInstalled({
+        userId: owner.userId,
+        installationId: 42,
+        state: installState,
+      }),
+    ).toMatchObject({ ok: false, status: 400 });
+  });
+
+  test("webhooks are rejected before the App exists", async () => {
+    const { directory } = makeTestDirectory();
+    expect(await directory.verifyGithubWebhook("{}", "sha256=00")).toBe(false);
+  });
+
+  test("installations: webhook records, link conflicts, removal", async () => {
+    const { directory } = makeTestDirectory();
+    await directory.recordInstallation(7, "acme");
+    expect(await directory.teamForInstallation(7)).toBeNull();
+    await directory.linkInstallation("team_a", 7);
+    expect(await directory.teamForInstallation(7)).toBe("team_a");
+    expect(await directory.listInstallations("team_a")).toEqual([
+      { installationId: 7, account: "acme" },
+    ]);
+    await expect(directory.linkInstallation("team_b", 7)).rejects.toThrow("another team");
+    await directory.recordInstallation(7, "acme-renamed");
+    expect(await directory.listInstallations("team_a")).toEqual([
+      { installationId: 7, account: "acme-renamed" },
+    ]);
+    await directory.removeInstallation(7);
+    expect(await directory.teamForInstallation(7)).toBeNull();
+  });
+
+  test("rotating the webhook secret updates GitHub, then the stored secret", async () => {
+    const { directory, owner, github, key } = await setup();
+    const page = await directory.githubSetup({ userId: owner.userId, teamId: owner.teamId });
+    if (!page.ok) throw new Error(page.error);
+    await directory.githubCallback({
+      userId: owner.userId,
+      code: "the-code",
+      state: stateOf(page.html),
+    });
+
+    await directory.rotateGithubWebhookSecret();
+    const patch = github.calls.find((c) => c.method === "PATCH")!;
+    const { secret } = JSON.parse(patch.body!) as { secret: string };
+    expect(secret.length).toBeGreaterThan(30);
+    await verifyJwt(patch.headers.get("Authorization")!.replace("Bearer ", ""), key.publicKey);
+    expect((await directory.githubApp())?.webhookSecret).toBe(secret);
+
+    const newKey = await makeGithubKey();
+    await directory.setGithubPrivateKey(newKey.pkcs1Pem);
+    expect((await directory.githubApp())?.privateKeyPem).toBe(newKey.pkcs1Pem);
+    await expect(directory.setGithubPrivateKey("garbage")).rejects.toThrow();
+  });
+
+  test("rotation fails cleanly when GitHub refuses", async () => {
+    const key = await makeGithubKey();
+    const github = fakeFetch({
+      "POST https://api.github.com/app-manifests/c/conversions": () =>
+        Response.json(
+          { id: 1, slug: "s", pem: key.pkcs8Pem, webhook_secret: "old" },
+          { status: 201 },
+        ),
+    });
+    const { directory } = makeTestDirectory({ fetch: github.fetch });
+    const owner = await setupOwner(directory);
+    const page = await directory.githubSetup({ userId: owner.userId, teamId: owner.teamId });
+    if (!page.ok) throw new Error(page.error);
+    await directory.githubCallback({ userId: owner.userId, code: "c", state: stateOf(page.html) });
+    await expect(directory.rotateGithubWebhookSecret()).rejects.toThrow("HTTP 404");
+    expect((await directory.githubApp())?.webhookSecret).toBe("old");
   });
 });

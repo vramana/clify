@@ -36,6 +36,7 @@ export const KV = {
   alertWebhook: "alert_webhook",
   backupKey: "backup_public_key",
   templatesFetchedAt: "templates_fetched_at",
+  templatesFailedAt: "templates_failed_at",
   defaultBranch: (repository: string) => `default_branch:${repository}`,
 } as const;
 
