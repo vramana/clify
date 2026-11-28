@@ -33,7 +33,7 @@ const decodeCatalog = Schema.decodeUnknownEffect(Catalog);
 const decodeBase64Utf8 = (b64: string): string => {
   const bin = atob(b64.replace(/\s+/g, ""));
   const bytes = Uint8Array.from(bin, (c) => c.charCodeAt(0));
-  return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+  return new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(bytes);
 };
 
 const HOST_KEY = /DOMAIN|HOSTNAME|ALLOWED_HOSTS|SERVER_NAME/i;
