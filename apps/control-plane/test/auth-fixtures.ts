@@ -94,7 +94,7 @@ export const makeAuthenticator = async ({ alg = "ES256", rpId, origin }: Authent
           ["sign", "verify"],
         )
   ) as CryptoKeyPair;
-  const jwk = await crypto.subtle.exportKey("jwk", keys.publicKey);
+  const jwk = (await crypto.subtle.exportKey("jwk", keys.publicKey)) as JsonWebKey;
   const fromJwk = (v: string | undefined) =>
     Uint8Array.from(atob(v!.replaceAll("-", "+").replaceAll("_", "/")), (c) => c.charCodeAt(0));
   const coseKey = encodeCbor(
