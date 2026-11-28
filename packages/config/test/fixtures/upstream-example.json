@@ -1,0 +1,28 @@
+{
+  "$schema": "https://cdn.coollabs.io/coolify/schemas/coolify.v1.json",
+  "version": 1,
+  "resources": {
+    "api": {
+      "type": "application",
+      "source": { "repository": "https://github.com/acme/api", "branch": "main" },
+      "build": { "pack": "dockerfile" },
+      "ports": { "exposes": "3000" },
+      "domains": ["https://api.acme.com"],
+      "env": {
+        "NODE_ENV": { "value": "production" },
+        "SESSION_SECRET": { "generate": "password", "length": 64 },
+        "STRIPE_KEY": { "required": true },
+        "DATABASE_URL": { "ref": "resource.db.internal_url" },
+        "SENDGRID_KEY": { "ref": "team.SENDGRID_KEY" }
+      }
+    },
+    "db": { "type": "postgresql", "server": "db-1", "backups": [{ "frequency": "daily" }] }
+  },
+  "environments": {
+    "production": { "branch": "main" },
+    "staging": {
+      "branch": "staging",
+      "resources": { "api": { "domains": ["https://staging.acme.com"] } }
+    }
+  }
+}
