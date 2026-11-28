@@ -146,6 +146,22 @@ pub fn validate_group(group: &Group) -> Result<(), String> {
     let volumes: BTreeSet<&str> = group.volumes.iter().map(|v| v.name.as_str()).collect();
     for c in &group.containers {
         let at = |m: String| format!("{}: {m}", c.name);
+        if let Some(original) = &c.compose_name {
+            let valid = !original.is_empty()
+                && original.len() <= 63
+                && original
+                    .chars()
+                    .next()
+                    .is_some_and(|ch| ch.is_ascii_alphanumeric())
+                && original
+                    .chars()
+                    .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '_' | '.' | '-'));
+            if !valid {
+                return Err(at(format!(
+                    "composeName {original:?} is not a valid DNS alias"
+                )));
+            }
+        }
         for m in &c.mounts {
             if !volumes.contains(m.volume.as_str()) {
                 return Err(at(format!("volume {} is not declared", m.volume)));
@@ -488,7 +504,18 @@ fn render_container(
     let _ = writeln!(s, "Image={}", c.image);
     let _ = writeln!(s, "{}", group_label_line(&group.id));
     let _ = writeln!(s, "Label={CONTAINER_LABEL}={}", c.name);
-    let _ = writeln!(s, "Network={}.network:alias={}", group.id, c.name);
+    match c.compose_name.as_deref().filter(|n| *n != c.name) {
+        Some(original) => {
+            let _ = writeln!(
+                s,
+                "Network={}.network:alias={},alias={original}",
+                group.id, c.name
+            );
+        }
+        None => {
+            let _ = writeln!(s, "Network={}.network:alias={}", group.id, c.name);
+        }
+    }
     if c.aliases.is_empty() {
         let _ = writeln!(s, "Network={}.network", group.env_network);
     } else {
@@ -802,6 +829,10 @@ mod tests {
         assert!(
             check(&|g| g.volumes[0].name = "other-group-data".into()).contains("must start with")
         );
+        assert!(
+            check(&|g| g.containers[0].compose_name = Some("x\nExec=evil".into()))
+                .contains("not a valid DNS alias")
+        );
         assert!(check(&|g| g.containers[0].files[0].target = "/etc/../x".into()).contains("path"));
         assert!(check(&|g| g.containers[0].files[0].target = "rel".into()).contains("path"));
         assert!(check(&|g| g.containers[0].mounts[0].target = "/a:/b".into()).contains("path"));
@@ -824,5 +855,21 @@ mod tests {
         assert_eq!(word("plain"), "plain");
         assert_eq!(word(""), "\"\"");
         assert_eq!(word("a b"), "\"a b\"");
+    }
+
+    #[test]
+    fn compose_name_becomes_a_second_alias() {
+        let mut group = fixture_group("server.command.deploy-db.json");
+        group.containers[0].compose_name = Some("db.primary".into());
+        let plan = plan_group(&group, Path::new(FILES)).expect("renders");
+        let unit = plan
+            .units
+            .iter()
+            .find(|u| u.name.ends_with(".container"))
+            .expect("container unit");
+        assert!(
+            unit.content
+                .contains("Network=db-production.network:alias=db,alias=db.primary\n")
+        );
     }
 }

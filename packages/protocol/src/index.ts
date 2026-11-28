@@ -71,6 +71,10 @@ export type OomPriority = typeof OomPriority.Type;
 export const Container = Schema.Struct({
   /** Compose service name or resource role ("app", "db"). Unique within the group. */
   name: Name,
+  /** Original Compose service name when it differs from `name` (e.g. `db.primary`). Extra DNS alias on the group network. */
+  composeName: Schema.optionalKey(
+    Schema.String.check(Schema.isPattern(/^[A-Za-z0-9][A-Za-z0-9_.-]{0,62}$/)),
+  ),
   image: Schema.String,
   entrypoint: Schema.optionalKey(Schema.Array(Schema.String)),
   command: Schema.optionalKey(Schema.Array(Schema.String)),

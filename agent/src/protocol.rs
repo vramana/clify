@@ -79,6 +79,8 @@ pub enum Restart {
 #[serde(rename_all = "camelCase")]
 pub struct Container {
     pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub compose_name: Option<String>,
     pub image: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub entrypoint: Option<Vec<String>>,

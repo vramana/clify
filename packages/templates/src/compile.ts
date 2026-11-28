@@ -492,6 +492,7 @@ export const compile = Effect.fnUntraced(function* (
 
     containers.push({
       name: name as Name,
+      ...(svc.name === name ? {} : { composeName: svc.name }),
       image: evaluated.image,
       ...(evaluated.entrypoint === undefined ? {} : { entrypoint: evaluated.entrypoint }),
       ...(evaluated.command === undefined ? {} : { command: evaluated.command }),
