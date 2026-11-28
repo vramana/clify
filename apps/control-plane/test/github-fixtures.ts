@@ -80,7 +80,7 @@ export const fakeFetch = (
     const call: FakeCall = {
       method: init?.method ?? "GET",
       url: input,
-      headers: new Headers(init?.headers),
+      headers: new Headers(init?.headers as ConstructorParameters<typeof Headers>[0]),
       body: typeof init?.body === "string" ? init.body : undefined,
     };
     calls.push(call);

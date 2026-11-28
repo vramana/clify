@@ -125,7 +125,7 @@ export class ServerDO extends DurableObject<Env> implements ServerRpc {
     let newest: WebSocket | undefined;
     let newestAt = -1;
     for (const ws of this.ctx.getWebSockets()) {
-      if (ws.readyState !== WebSocket.READY_STATE_OPEN) continue;
+      if (ws.readyState !== 1 /* OPEN */) continue;
       const at = (ws.deserializeAttachment() as LinkState | null)?.connectedAt ?? 0;
       if (at > newestAt) {
         newest = ws;

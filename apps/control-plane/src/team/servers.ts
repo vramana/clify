@@ -184,7 +184,9 @@ export const commandLog = (serverId: ServerId, commandId: string) =>
     );
     for (let i = 0; i < COMMAND_LOG_POLLS; i++) {
       const record = yield* rpc("command", () => server.command(logCommand));
-      if (record?.state === "succeeded") return record.tail;
+      if (record?.state === "succeeded") {
+        return record.data?._tag === "logs" ? record.data.lines : record.tail;
+      }
       if (record && (record.state === "failed" || record.state === "cancelled")) {
         return yield* teamError(record.error?.message ?? `could not read the log of ${commandId}`);
       }

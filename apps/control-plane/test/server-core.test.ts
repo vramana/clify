@@ -127,6 +127,16 @@ describe("queue", () => {
     });
   });
 
+  test("read-back commands keep their result data; others do not", async () => {
+    await online();
+    const log = await enqueue("command-log", 30);
+    const build = await enqueue("build");
+    await result(log, "agent.result.logs");
+    await result(build);
+    expect((await record(log))?.data).toEqual({ _tag: "logs", lines: ["listening on :3000"] });
+    expect((await record(build))?.data).toBeUndefined();
+  });
+
   test("the sent frame carries the decoded command", async () => {
     h.clearSent();
     await enqueue("deploy");

@@ -19,7 +19,9 @@ const ACTION_TONE = {
 const changeRow = (c: ChangeSummary): Child =>
   html`<tr>
     <td>${badge(c.action, ACTION_TONE[c.action])}</td>
-    <td><code>${c.resourceKey}</code></td>
+    <td>
+      ${c.from !== undefined ? html`<code>${c.from}</code> → ` : ""}<code>${c.resourceKey}</code>
+    </td>
     <td>${c.destructive ? badge("destructive", "bad") : html`<span class="muted">no</span>`}</td>
     <td>
       ${

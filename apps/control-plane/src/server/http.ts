@@ -1,14 +1,13 @@
 import { Effect } from "effect";
-import type { DirectoryRpc, ServerId } from "../contracts.ts";
+import type { DirectoryRpc, ServerId, ServerRpc } from "../contracts.ts";
 import { directoryStub, serverStub, type Env } from "../env.ts";
 import { AgentGateway, agentRequest, json } from "./agent-http.ts";
 
 /** Stubs are typed from placeholder classes, so view them through the contracts. */
 const directory = (env: Env) => directoryStub(env) as unknown as DirectoryRpc;
 const server = (env: Env, serverId: ServerId) =>
-  serverStub(env, serverId) as unknown as {
+  serverStub(env, serverId) as unknown as ServerRpc & {
     fetch(request: Request): Promise<Response>;
-    markEnrolled(): Promise<void>;
   };
 
 export const gatewayFor = (env: Env): AgentGateway["Service"] => ({

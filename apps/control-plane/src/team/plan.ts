@@ -48,6 +48,7 @@ const summarize = (changes: ReadonlyArray<Change>): ChangeSummary[] =>
     action: c.action,
     destructive: c.destructive,
     fields: [...c.fields],
+    ...(c.from !== undefined ? { from: c.from } : {}),
   }));
 
 /** Applications whose source is the pushed repository and branch. */

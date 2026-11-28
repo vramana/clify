@@ -112,7 +112,7 @@ export interface DirectoryRpc {
     configured: boolean;
     slug?: string;
     appId?: number;
-    /** https://github.com/apps/<slug>/installations/new */
+    /** `${PUBLIC_URL}/github/install`, which records a state and redirects to GitHub. */
     installUrl?: string;
   }>;
   listInstallations(
@@ -169,6 +169,8 @@ export interface ChangeSummary {
   readonly destructive: boolean;
   /** Field paths that change. Never values. */
   readonly fields: ReadonlyArray<string>;
+  /** Previous resource key, for `rename`. */
+  readonly from?: string;
 }
 
 export interface RevisionSummary {
@@ -353,6 +355,8 @@ export interface CommandRecord {
   readonly phase?: string;
   readonly error?: { readonly code: ErrorCode; readonly message: string };
   readonly tail: ReadonlyArray<string>;
+  /** Result data of logs, health and commandLog commands. */
+  readonly data?: ResultData;
   readonly createdAt: number;
   readonly startedAt?: number;
   readonly finishedAt?: number;
@@ -400,6 +404,8 @@ export interface ServerRpc {
   releasePorts(groupId: string): Promise<void>;
   /** Closes the agent connection and refuses new ones until the next enrollment. */
   revoke(): Promise<void>;
+  /** Clears a revoke after the Directory issued a new agent token. Called by /agent/enroll. */
+  markEnrolled(): Promise<void>;
   /** Deletes all state. Called when the team removes the server. */
   destroy(): Promise<void>;
 }

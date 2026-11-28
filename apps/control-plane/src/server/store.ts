@@ -1,5 +1,5 @@
 /** SQLite tables of a ServerDO and the synchronous queries on them. */
-import type { CommandTag, ErrorCode } from "@clify/protocol";
+import type { CommandTag, ErrorCode, ResultData } from "@clify/protocol";
 import type { CommandRecord, CommandState } from "../contracts.ts";
 import type { Storage } from "../lib/sql.ts";
 import type { ActiveRow } from "./queue.ts";
@@ -33,6 +33,8 @@ export const MIGRATIONS: ReadonlyArray<string> = [
      PRIMARY KEY (group_id, container, container_port)
    );
    CREATE TABLE outbox (seq INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, payload TEXT NOT NULL);`,
+  // Result data of read-only commands (logs, health, commandLog), read back via command().
+  "ALTER TABLE commands ADD COLUMN data TEXT",
 ];
 
 /** Finished command records kept for `listCommands`. */
@@ -104,10 +106,11 @@ type CommandRow = {
   error_code: string | null;
   error_message: string | null;
   tail: string;
+  data: string | null;
 };
 
 const RECORD_COLUMNS =
-  "seq, id, tag, group_id, revision_id, state, phase, timeout_sec, created_at, started_at, deadline_ms, finished_at, error_code, error_message, tail";
+  "seq, id, tag, group_id, revision_id, state, phase, timeout_sec, created_at, started_at, deadline_ms, finished_at, error_code, error_message, tail, data";
 
 export interface NewCommand {
   readonly id: string;
@@ -205,6 +208,8 @@ export interface Finish {
   readonly phase: string | undefined;
   readonly error: { readonly code: ErrorCode; readonly message: string } | undefined;
   readonly tail: ReadonlyArray<string>;
+  /** Kept only for commands whose result is read back (logs, health, commandLog). */
+  readonly data: ResultData | undefined;
   readonly finishedAt: number;
 }
 
@@ -212,13 +217,14 @@ export interface Finish {
 export const finishCommand = (storage: Storage, id: string, f: Finish): boolean => {
   const updated = storage.sql.exec<{ id: string }>(
     `UPDATE commands SET state = ?, phase = coalesce(?, phase), error_code = ?, error_message = ?,
-       tail = ?, finished_at = ?, payload = NULL
+       tail = ?, data = ?, finished_at = ?, payload = NULL
      WHERE id = ? AND state IN ('queued', 'sent', 'running') RETURNING id`,
     f.state,
     f.phase ?? null,
     f.error?.code ?? null,
     f.error?.message ?? null,
     JSON.stringify(f.tail),
+    f.data === undefined ? null : JSON.stringify(f.data),
     f.finishedAt,
     id,
   );
@@ -248,6 +254,7 @@ const toRecord = (r: CommandRow, livePhase: string | undefined): CommandRecord =
       : {}),
     ...(r.started_at !== null ? { startedAt: r.started_at } : {}),
     ...(r.finished_at !== null ? { finishedAt: r.finished_at } : {}),
+    ...(r.data !== null ? { data: JSON.parse(r.data) as ResultData } : {}),
   };
 };
 

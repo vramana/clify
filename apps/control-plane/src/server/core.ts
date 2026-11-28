@@ -94,6 +94,9 @@ const failure = (code: ErrorCode, message: string): Outcome => ({
   data: none,
 });
 
+/** Commands whose result data callers read back through `command()`. */
+const READ_BACK: ReadonlySet<string> = new Set(["logs", "health", "commandLog"]);
+
 /** Finishes an active command and queues its report. False if it was not active. */
 const finishAndReport = (
   storage: Storage,
@@ -111,6 +114,7 @@ const finishAndReport = (
       phase: memory.phases.get(id),
       error: outcome.error,
       tail,
+      data: READ_BACK.has(ctx.tag) ? outcome.data : undefined,
       finishedAt: now,
     });
     if (!finished) return false;
