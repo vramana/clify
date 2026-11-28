@@ -294,7 +294,7 @@ pub enum ServerFrame {
         v: u8,
         id: String,
         deadline_ms: i64,
-        command: Command,
+        command: Box<Command>,
     },
     Cancel {
         v: u8,
