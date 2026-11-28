@@ -1,0 +1,44 @@
+# clify agent policy. Owned by root; the agent (user `deployer`) can only read it.
+# The agent enforces it whatever the control plane asks for. Restart the agent after editing:
+#   systemctl --user -M deployer@ restart clify-agent
+version = 1
+
+# Image prefixes containers may be pulled from. `localhost/clify` covers images built here.
+allowed_registries = [
+  "docker.io",
+  "ghcr.io",
+  "quay.io",
+  "lscr.io",
+  "mcr.microsoft.com",
+  "gcr.io",
+  "registry.gitlab.com",
+  "public.ecr.aws",
+  "localhost/clify",
+]
+
+# Capabilities a container may add after all are dropped. They only apply inside the
+# container's own user namespace.
+allowed_cap_add = [
+  "CHOWN",
+  "DAC_OVERRIDE",
+  "FOWNER",
+  "FSETID",
+  "KILL",
+  "SETGID",
+  "SETUID",
+  "SETPCAP",
+  "NET_BIND_SERVICE",
+  "SYS_CHROOT",
+  "AUDIT_WRITE",
+  "SYS_ADMIN",
+  "SYS_NICE",
+]
+
+# Largest memory limit one container may ask for.
+max_container_memory_mb = 8192
+
+# Memory cap of one build. Builds are refused while less than this is available.
+build_memory_max_mb = 1536
+
+# Host ports (bound to 127.0.0.1 only) the control plane may allocate.
+host_port_range = [20000, 29999]

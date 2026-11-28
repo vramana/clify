@@ -160,3 +160,4 @@ vite.config.ts.timestamp-*
 .wrangler/
 agent/target/
 .dev.vars
+.claude/worktrees/
