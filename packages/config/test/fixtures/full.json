@@ -1,0 +1,119 @@
+{
+  "$schema": "https://cdn.coollabs.io/coolify/schemas/coolify.v1.json",
+  "version": 1,
+  "project": "shop",
+  "x-owner": "platform team",
+  "resources": {
+    "api": {
+      "type": "application",
+      "name": "API",
+      "description": "Public API",
+      "server": "web-1",
+      "source": {
+        "github_app": "acme-app",
+        "repository": "https://github.com/acme/shop.git",
+        "branch": "main"
+      },
+      "build": {
+        "pack": "dockerfile",
+        "base_directory": "/api",
+        "dockerfile_location": "/docker/Dockerfile.prod"
+      },
+      "domains": ["https://api.acme.com", "https://www.api.acme.com"],
+      "ports": { "exposes": "3000,9090", "mappings": null },
+      "env": {
+        "NODE_ENV": { "value": "production", "buildtime": true },
+        "SESSION_SECRET": { "generate": "password", "length": 64, "rotation": 1 },
+        "STRIPE_KEY": { "required": true },
+        "DATABASE_URL": { "ref": "resource.db.internal_url" },
+        "REDIS_URL": { "ref": "resource.cache.internal_url" },
+        "SENDGRID_KEY": { "ref": "team.SENDGRID_KEY", "literal": true },
+        "FEATURE_FLAGS": { "ref": "environment.FLAGS", "multiline": false },
+        "NPM_TOKEN": { "required": true, "buildtime": true, "runtime": false },
+        "x-note": "ignored"
+      },
+      "health_check": {
+        "enabled": true,
+        "type": "http",
+        "path": "/healthz",
+        "port": "3000",
+        "host": "localhost",
+        "method": "GET",
+        "return_code": 200,
+        "scheme": "http",
+        "interval": 10,
+        "timeout": 3,
+        "retries": 5,
+        "start_period": 15
+      },
+      "limits": {
+        "memory": "512m",
+        "cpus": "1.5",
+        "memory_swap": "0",
+        "memory_reservation": "0",
+        "memory_swappiness": 60,
+        "cpu_shares": 1024,
+        "cpuset": null
+      },
+      "storages": { "uploads": { "mount": "/app/uploads" } },
+      "files": {
+        "/app/config.json": { "content": "{\"debug\":false}", "chmod": "0600" },
+        "/app/tmp": { "is_directory": true }
+      },
+      "restart": { "max_count": 5 }
+    },
+    "stats": {
+      "type": "service",
+      "name": "Plausible",
+      "template": "plausible",
+      "services": {
+        "plausible": { "domains": ["https://stats.acme.com"] }
+      },
+      "env": {
+        "ADMIN_EMAIL": { "value": "ops@acme.com", "containers": ["plausible"] }
+      },
+      "x-memory": { "default": "256m", "plausible_db": "1g" }
+    },
+    "db": {
+      "type": "postgresql",
+      "image": "docker.io/library/postgres:17-alpine",
+      "credentials": { "user": "shop", "database": "shop" },
+      "backups": [
+        {
+          "frequency": "0 3 * * *",
+          "s3_storage": "backups",
+          "retention_s3_amount": 14,
+          "save_s3": true,
+          "disable_local_backup": true
+        }
+      ],
+      "env": { "PGTZ": { "value": "UTC" } },
+      "health_check": { "enabled": true, "interval": 10 },
+      "limits": { "memory": "1g" },
+      "config": { "file": "max_connections = 50\n" },
+      "init_scripts": ["CREATE EXTENSION IF NOT EXISTS pgcrypto;"]
+    },
+    "cache": {
+      "type": "redis",
+      "limits": { "memory": "128m" },
+      "backups": [{ "frequency": "hourly", "s3_storage": "backups" }]
+    }
+  },
+  "environments": {
+    "production": { "branch": "main" },
+    "staging": {
+      "branch": "staging",
+      "resources": {
+        "api": {
+          "domains": ["https://staging-api.acme.com"],
+          "env": { "STRIPE_KEY": { "value": "sk_test_123" }, "NPM_TOKEN": null },
+          "limits": { "memory": "256m" },
+          "storages": null
+        },
+        "stats": null,
+        "db": { "backups": [] }
+      }
+    }
+  },
+  "moved": [{ "from": "web", "to": "api" }]
+}
