@@ -1,0 +1,14 @@
+# User unit for `deployer`. install.sh puts it in /etc/systemd/user/ (root-owned).
+[Unit]
+Description=clify agent
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+ExecStart=/usr/local/bin/clify-agent run
+Restart=always
+RestartSec=5
+TimeoutStopSec=30
+
+[Install]
+WantedBy=default.target

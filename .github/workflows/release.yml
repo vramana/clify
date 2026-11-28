@@ -1,0 +1,125 @@
+# Builds static clify-agent binaries on a `v*` tag, signs them with Ed25519 and publishes
+# them with the install scripts as release assets.
+#
+# Secret `RELEASE_SIGNING_KEY`: the PEM private key, generated once with OpenSSL 3:
+#
+#   openssl genpkey -algorithm ed25519 -out release-signing.pem
+#   gh secret set RELEASE_SIGNING_KEY < release-signing.pem
+#
+# Keep release-signing.pem offline. The public key is derived from the secret at build time
+# and compiled into the binary (CLIFY_RELEASE_PUBLIC_KEY, see agent/src/update.rs), so every
+# installed agent verifies later updates against it. Rotating the key needs one release
+# signed with the old key that carries the new public key.
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        arch: [x86_64, aarch64]
+    env:
+      TARGET: ${{ matrix.arch }}-unknown-linux-musl
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check the tag matches the crate version
+        run: |
+          version="$(sed -n 's/^version = "\(.*\)"/\1/p' agent/Cargo.toml | head -n 1)"
+          [ "v$version" = "$GITHUB_REF_NAME" ] || {
+            echo "tag $GITHUB_REF_NAME does not match agent/Cargo.toml version $version" >&2
+            exit 1
+          }
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ env.TARGET }}
+
+      - uses: mlugg/setup-zig@v1
+        with:
+          version: 0.13.0
+
+      - name: Install cargo-zigbuild
+        run: cargo install cargo-zigbuild --locked
+
+      - name: Load the signing key
+        env:
+          RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
+        run: |
+          [ -n "$RELEASE_SIGNING_KEY" ] || { echo "RELEASE_SIGNING_KEY is not set" >&2; exit 1; }
+          umask 077
+          printf '%s\n' "$RELEASE_SIGNING_KEY" > "$RUNNER_TEMP/signing.pem"
+          openssl pkey -in "$RUNNER_TEMP/signing.pem" -pubout -out "$RUNNER_TEMP/signing.pub.pem"
+          pub="$(openssl pkey -pubin -in "$RUNNER_TEMP/signing.pub.pem" -outform DER | tail -c 32 | base64 -w0)"
+          echo "CLIFY_RELEASE_PUBLIC_KEY=$pub" >> "$GITHUB_ENV"
+          echo "release public key: $pub"
+
+      - name: Build
+        working-directory: agent
+        run: cargo zigbuild --release --locked --target "$TARGET"
+
+      - name: Sign
+        run: |
+          mkdir -p dist
+          bin="dist/clify-agent-${{ matrix.arch }}"
+          cp "agent/target/$TARGET/release/clify-agent" "$bin"
+          openssl pkeyutl -sign -inkey "$RUNNER_TEMP/signing.pem" -rawin -in "$bin" -out "$bin.sig"
+          openssl pkeyutl -verify -pubin -inkey "$RUNNER_TEMP/signing.pub.pem" -rawin -in "$bin" -sigfile "$bin.sig"
+          [ "$(wc -c < "$bin.sig")" -eq 64 ]
+
+      - name: Self-check (x86_64 only)
+        if: matrix.arch == 'x86_64'
+        run: |
+          bin="dist/clify-agent-x86_64"
+          "$bin" --version
+          "$bin" verify-update "$bin" "$bin.sig"
+
+      - name: Remove the signing key
+        if: always()
+        run: rm -f "$RUNNER_TEMP/signing.pem"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: agent-${{ matrix.arch }}
+          path: dist/
+          if-no-files-found: error
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          pattern: agent-*
+          merge-multiple: true
+
+      - name: Prepare install files
+        run: |
+          base="https://github.com/$GITHUB_REPOSITORY/releases"
+          sed -e "s|@RELEASE_URL@|$base/download/$GITHUB_REF_NAME|" \
+              -e "s|@UPDATE_URL@|$base/latest/download|" \
+              agent/install/install.sh > dist/install.sh
+          for f in update.sh uninstall.sh policy.default.toml \
+                   clify-agent.service clify-update.service clify-update.timer; do
+            cp "agent/install/$f" "dist/$f"
+          done
+          grep -q '@RELEASE_URL@' dist/install.sh && { echo "placeholder left in install.sh" >&2; exit 1; }
+          (cd dist && sha256sum -- * > SHA256SUMS)
+          cat dist/SHA256SUMS
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" dist/* --title "$GITHUB_REF_NAME" --generate-notes
