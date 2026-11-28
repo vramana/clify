@@ -1,0 +1,748 @@
+// Bun Snapshot v1, https://bun.sh/docs/test/snapshots
+
+exports[`plausible (raw template, ignored in the catalog) databases, escaped healthchecks and config files 1`] = `
+{
+  "generated": {
+    "SERVICE_BASE64_64_PLAUSIBLE": "base64Xbase64Xbase64Xbase64Xbase64Xbase64Xbase64Xbase64Xbase64Xb",
+    "SERVICE_PASSWORD_POSTGRES": "passwordXpasswordXpasswordXpassw",
+    "SERVICE_REALBASE64_32_TOTP": "ASNFZ4mrze8BI0VniavN7wEjRWeJq83vASNFZ4mrze8=",
+    "SERVICE_USER_POSTGRES": "userXuserXuserXu",
+  },
+  "group": {
+    "containers": [
+      {
+        "aliases": [
+          "svc-plausible",
+        ],
+        "capAdd": [],
+        "command": [
+          "sh",
+          "-c",
+          "sleep 10 && /entrypoint.sh db createdb && /entrypoint.sh db migrate && /entrypoint.sh run",
+        ],
+        "dependsOn": [
+          {
+            "condition": "healthy",
+            "name": "plausible-db",
+          },
+          {
+            "condition": "healthy",
+            "name": "plausible-events-db",
+          },
+        ],
+        "env": {
+          "BASE_URL": "https://stats.acme.com",
+          "CLICKHOUSE_DATABASE_URL": "http://plausible-events-db:8123/plausible_events_db",
+          "GOOGLE_CLIENT_ID": "",
+          "GOOGLE_CLIENT_SECRET": "",
+          "MAILER_ADAPTER": "Bamboo.LocalAdapter",
+          "MAILER_EMAIL": "",
+          "MAILER_NAME": "",
+          "SERVICE_URL_PLAUSIBLE": "https://stats.acme.com",
+          "SMTP_HOST_ADDR": "",
+          "SMTP_HOST_PORT": "",
+          "SMTP_HOST_SSL_ENABLED": "",
+          "SMTP_USER_NAME": "",
+          "SMTP_USER_PWD": "",
+        },
+        "excludeFromHealth": false,
+        "files": [],
+        "healthcheck": {
+          "intervalSec": 10,
+          "retries": 5,
+          "startPeriodSec": 45,
+          "test": [
+            "CMD",
+            "wget",
+            "--no-verbose",
+            "--tries=1",
+            "--spider",
+            "http://127.0.0.1:8000/api/health",
+          ],
+          "timeoutSec": 5,
+        },
+        "image": "ghcr.io/plausible/community-edition:v3.2.1",
+        "memoryMaxMb": 256,
+        "mounts": [],
+        "name": "plausible",
+        "oomPriority": "app",
+        "ports": [
+          {
+            "containerPort": 8000,
+            "hostPort": 28000,
+          },
+        ],
+        "readOnlyRootfs": false,
+        "restart": "always",
+        "secretEnv": {
+          "DATABASE_URL": "postgres://userXuserXuserXu:passwordXpasswordXpasswordXpassw@plausible-db:5432/plausible-db",
+          "SECRET_KEY_BASE": "base64Xbase64Xbase64Xbase64Xbase64Xbase64Xbase64Xbase64Xbase64Xb",
+          "TOTP_VAULT_KEY": "ASNFZ4mrze8BI0VniavN7wEjRWeJq83vASNFZ4mrze8=",
+        },
+      },
+      {
+        "aliases": [
+          "svc-plausible-db",
+        ],
+        "capAdd": [],
+        "dependsOn": [],
+        "env": {
+          "POSTGRES_DB": "plausible-db",
+          "POSTGRES_USER": "userXuserXuserXu",
+        },
+        "excludeFromHealth": false,
+        "files": [],
+        "healthcheck": {
+          "intervalSec": 5,
+          "retries": 10,
+          "startPeriodSec": 0,
+          "test": [
+            "CMD-SHELL",
+            "pg_isready -U \${POSTGRES_USER} -d \${POSTGRES_DB}",
+          ],
+          "timeoutSec": 20,
+        },
+        "image": "postgres:16-alpine",
+        "memoryMaxMb": 256,
+        "mounts": [
+          {
+            "readOnly": false,
+            "target": "/var/lib/postgresql/data",
+            "volume": "svc-prod-plausible-postgres-data",
+          },
+        ],
+        "name": "plausible-db",
+        "oomPriority": "database",
+        "ports": [],
+        "readOnlyRootfs": false,
+        "restart": "always",
+        "secretEnv": {
+          "POSTGRES_PASSWORD": "passwordXpasswordXpasswordXpassw",
+        },
+      },
+      {
+        "aliases": [
+          "svc-plausible-events-db",
+        ],
+        "capAdd": [],
+        "dependsOn": [],
+        "env": {
+          "CLICKHOUSE_SKIP_USER_SETUP": "1",
+        },
+        "excludeFromHealth": false,
+        "files": [
+          {
+            "contentBase64": "PGNsaWNraG91c2U+PGxvZ2dlcj48bGV2ZWw+d2FybmluZzwvbGV2ZWw+PGNvbnNvbGU+dHJ1ZTwvY29uc29sZT48L2xvZ2dlcj48cXVlcnlfbG9nIHJlcGxhY2U9IjEiPjxkYXRhYmFzZT5zeXN0ZW08L2RhdGFiYXNlPjx0YWJsZT5xdWVyeV9sb2c8L3RhYmxlPjxlbmdpbmU+RU5HSU5FID0gTWVyZ2VUcmVlIFBBUlRJVElPTiBCWSBldmVudF9kYXRlIE9SREVSIEJZIGV2ZW50X3RpbWUgVFRMIGV2ZW50X2RhdGUgKyBpbnRlcnZhbCAzMCBkYXkgU0VUVElOR1MgdHRsX29ubHlfZHJvcF9wYXJ0cz0xPC9lbmdpbmU+PGZsdXNoX2ludGVydmFsX21pbGxpc2Vjb25kcz43NTAwPC9mbHVzaF9pbnRlcnZhbF9taWxsaXNlY29uZHM+PC9xdWVyeV9sb2c+PHF1ZXJ5X3RocmVhZF9sb2cgcmVtb3ZlPSJyZW1vdmUiLz48dGV4dF9sb2cgcmVtb3ZlPSJyZW1vdmUiLz48dHJhY2VfbG9nIHJlbW92ZT0icmVtb3ZlIi8+PG1ldHJpY19sb2cgcmVtb3ZlPSJyZW1vdmUiLz48YXN5bmNocm9ub3VzX21ldHJpY19sb2cgcmVtb3ZlPSJyZW1vdmUiLz48c2Vzc2lvbl9sb2cgcmVtb3ZlPSJyZW1vdmUiLz48cGFydF9sb2cgcmVtb3ZlPSJyZW1vdmUiLz48L2NsaWNraG91c2U+",
+            "isDirectory": false,
+            "mode": 420,
+            "target": "/etc/clickhouse-server/config.d/logs.xml",
+          },
+          {
+            "contentBase64": "PGNsaWNraG91c2U+PGxpc3Rlbl9ob3N0PjAuMC4wLjA8L2xpc3Rlbl9ob3N0PjwvY2xpY2tob3VzZT4=",
+            "isDirectory": false,
+            "mode": 420,
+            "target": "/etc/clickhouse-server/config.d/ipv4-only.xml",
+          },
+          {
+            "contentBase64": "PGNsaWNraG91c2U+PG1hcmtfY2FjaGVfc2l6ZT41MjQyODgwMDA8L21hcmtfY2FjaGVfc2l6ZT48L2NsaWNraG91c2U+",
+            "isDirectory": false,
+            "mode": 420,
+            "target": "/etc/clickhouse-server/config.d/low-resources.xml",
+          },
+          {
+            "contentBase64": "PGNsaWNraG91c2U+PHByb2ZpbGVzPjxkZWZhdWx0PjxtYXhfdGhyZWFkcz4xPC9tYXhfdGhyZWFkcz48bWF4X2Jsb2NrX3NpemU+ODE5MjwvbWF4X2Jsb2NrX3NpemU+PG1heF9kb3dubG9hZF90aHJlYWRzPjE8L21heF9kb3dubG9hZF90aHJlYWRzPjxpbnB1dF9mb3JtYXRfcGFyYWxsZWxfcGFyc2luZz4wPC9pbnB1dF9mb3JtYXRfcGFyYWxsZWxfcGFyc2luZz48b3V0cHV0X2Zvcm1hdF9wYXJhbGxlbF9mb3JtYXR0aW5nPjA8L291dHB1dF9mb3JtYXRfcGFyYWxsZWxfZm9ybWF0dGluZz48L2RlZmF1bHQ+PC9wcm9maWxlcz48L2NsaWNraG91c2U+",
+            "isDirectory": false,
+            "mode": 420,
+            "target": "/etc/clickhouse-server/users.d/default-profile-low-resources-overrides.xml",
+          },
+        ],
+        "healthcheck": {
+          "intervalSec": 30,
+          "retries": 3,
+          "startPeriodSec": 30,
+          "test": [
+            "CMD-SHELL",
+            "wget --no-verbose --tries=1 -O - http://127.0.0.1:8123/ping || exit 1",
+          ],
+          "timeoutSec": 30,
+        },
+        "image": "clickhouse/clickhouse-server:24.12-alpine",
+        "memoryMaxMb": 256,
+        "mounts": [
+          {
+            "readOnly": false,
+            "target": "/var/lib/clickhouse",
+            "volume": "svc-prod-plausible-events-data",
+          },
+        ],
+        "name": "plausible-events-db",
+        "oomPriority": "database",
+        "ports": [],
+        "readOnlyRootfs": false,
+        "restart": "always",
+        "secretEnv": {},
+      },
+    ],
+    "envNetwork": "env-prod",
+    "id": "svc-prod",
+    "kind": "service",
+    "revision": "rev_1",
+    "volumes": [
+      {
+        "name": "svc-prod-plausible-postgres-data",
+      },
+      {
+        "name": "svc-prod-plausible-events-data",
+      },
+    ],
+  },
+  "routes": [
+    {
+      "containerPort": 8000,
+      "hostPort": 28000,
+      "hostname": "stats.acme.com",
+      "service": "plausible",
+    },
+  ],
+}
+`;
+
+exports[`ghost shares one MySQL user and password with the database 1`] = `
+{
+  "generated": {
+    "SERVICE_PASSWORD_MYSQL": "passwordXpasswordXpasswordXpassw",
+    "SERVICE_PASSWORD_MYSQLROOT": "passwordXpasswordXpasswordXpassw",
+    "SERVICE_USER_MYSQL": "userXuserXuserXu",
+  },
+  "group": {
+    "containers": [
+      {
+        "aliases": [
+          "svc-ghost",
+        ],
+        "capAdd": [],
+        "dependsOn": [
+          {
+            "condition": "healthy",
+            "name": "mysql",
+          },
+        ],
+        "env": {
+          "SERVICE_URL_GHOST_2368": "https://blog.acme.com",
+          "database__client": "mysql",
+          "database__connection__database": "ghost",
+          "database__connection__host": "mysql",
+          "database__connection__user": "userXuserXuserXu",
+          "mail__options__auth__pass": "",
+          "mail__options__auth__user": "",
+          "mail__options__host": "",
+          "mail__options__port": "465",
+          "mail__options__secure": "true",
+          "mail__options__service": "Mailgun",
+          "mail__transport": "SMTP",
+          "url": "https://blog.acme.com",
+        },
+        "excludeFromHealth": false,
+        "files": [],
+        "healthcheck": {
+          "intervalSec": 5,
+          "retries": 10,
+          "startPeriodSec": 0,
+          "test": [
+            "CMD",
+            "echo",
+            "ok",
+          ],
+          "timeoutSec": 20,
+        },
+        "image": "ghost:6",
+        "memoryMaxMb": 256,
+        "mounts": [
+          {
+            "readOnly": false,
+            "target": "/var/lib/ghost/content",
+            "volume": "svc-prod-ghost-content-data",
+          },
+        ],
+        "name": "ghost",
+        "oomPriority": "app",
+        "ports": [
+          {
+            "containerPort": 2368,
+            "hostPort": 22368,
+          },
+        ],
+        "readOnlyRootfs": false,
+        "restart": "always",
+        "secretEnv": {
+          "database__connection__password": "passwordXpasswordXpasswordXpassw",
+        },
+      },
+      {
+        "aliases": [
+          "svc-mysql",
+        ],
+        "capAdd": [],
+        "dependsOn": [],
+        "env": {
+          "MYSQL_DATABASE": "ghost",
+          "MYSQL_USER": "userXuserXuserXu",
+        },
+        "excludeFromHealth": false,
+        "files": [],
+        "healthcheck": {
+          "intervalSec": 5,
+          "retries": 10,
+          "startPeriodSec": 0,
+          "test": [
+            "CMD",
+            "mysqladmin",
+            "ping",
+            "-h",
+            "127.0.0.1",
+          ],
+          "timeoutSec": 20,
+        },
+        "image": "mysql:8.0",
+        "memoryMaxMb": 256,
+        "mounts": [
+          {
+            "readOnly": false,
+            "target": "/var/lib/mysql",
+            "volume": "svc-prod-ghost-mysql-data",
+          },
+        ],
+        "name": "mysql",
+        "oomPriority": "database",
+        "ports": [],
+        "readOnlyRootfs": false,
+        "restart": "always",
+        "secretEnv": {
+          "MYSQL_PASSWORD": "passwordXpasswordXpasswordXpassw",
+          "MYSQL_ROOT_PASSWORD": "passwordXpasswordXpasswordXpassw",
+        },
+      },
+    ],
+    "envNetwork": "env-prod",
+    "id": "svc-prod",
+    "kind": "service",
+    "revision": "rev_1",
+    "volumes": [
+      {
+        "name": "svc-prod-ghost-content-data",
+      },
+      {
+        "name": "svc-prod-ghost-mysql-data",
+      },
+    ],
+  },
+  "routes": [
+    {
+      "containerPort": 2368,
+      "hostPort": 22368,
+      "hostname": "blog.acme.com",
+      "service": "ghost",
+    },
+  ],
+}
+`;
+
+exports[`n8n URL and host forms, runner token shared as a secret 1`] = `
+{
+  "generated": {
+    "SERVICE_PASSWORD_N8N": "passwordXpasswordXpasswordXpassw",
+  },
+  "group": {
+    "containers": [
+      {
+        "aliases": [
+          "svc-n8n",
+        ],
+        "capAdd": [],
+        "dependsOn": [],
+        "env": {
+          "DB_SQLITE_POOL_SIZE": "2",
+          "GENERIC_TIMEZONE": "UTC",
+          "N8N_BLOCK_ENV_ACCESS_IN_NODE": "true",
+          "N8N_EDITOR_BASE_URL": "https://n8n.acme.com",
+          "N8N_ENFORCE_SETTINGS_FILE_PERMISSIONS": "true",
+          "N8N_GIT_NODE_DISABLE_BARE_REPOS": "true",
+          "N8N_HOST": "https://n8n.acme.com",
+          "N8N_NATIVE_PYTHON_RUNNER": "true",
+          "N8N_PROTOCOL": "https",
+          "N8N_PROXY_HOPS": "1",
+          "N8N_RUNNERS_BROKER_LISTEN_ADDRESS": "0.0.0.0",
+          "N8N_RUNNERS_BROKER_PORT": "5679",
+          "N8N_RUNNERS_ENABLED": "true",
+          "N8N_RUNNERS_MAX_CONCURRENCY": "5",
+          "N8N_RUNNERS_MODE": "external",
+          "N8N_SKIP_AUTH_ON_OAUTH_CALLBACK": "false",
+          "SERVICE_URL_N8N_5678": "https://n8n.acme.com",
+          "TZ": "UTC",
+          "WEBHOOK_URL": "https://n8n.acme.com",
+        },
+        "excludeFromHealth": false,
+        "files": [],
+        "healthcheck": {
+          "intervalSec": 5,
+          "retries": 10,
+          "startPeriodSec": 0,
+          "test": [
+            "CMD-SHELL",
+            "wget -qO- http://127.0.0.1:5678/healthz",
+          ],
+          "timeoutSec": 20,
+        },
+        "image": "n8nio/n8n:2.47.7",
+        "memoryMaxMb": 256,
+        "mounts": [
+          {
+            "readOnly": false,
+            "target": "/home/node/.n8n",
+            "volume": "svc-prod-n8n-data",
+          },
+        ],
+        "name": "n8n",
+        "oomPriority": "app",
+        "ports": [
+          {
+            "containerPort": 5678,
+            "hostPort": 25678,
+          },
+        ],
+        "readOnlyRootfs": false,
+        "restart": "always",
+        "secretEnv": {
+          "N8N_RUNNERS_AUTH_TOKEN": "passwordXpasswordXpasswordXpassw",
+        },
+      },
+      {
+        "aliases": [
+          "svc-task-runners",
+        ],
+        "capAdd": [],
+        "dependsOn": [
+          {
+            "condition": "started",
+            "name": "n8n",
+          },
+        ],
+        "env": {
+          "N8N_RUNNERS_AUTO_SHUTDOWN_TIMEOUT": "15",
+          "N8N_RUNNERS_MAX_CONCURRENCY": "5",
+          "N8N_RUNNERS_TASK_BROKER_URI": "http://n8n:5679",
+        },
+        "excludeFromHealth": false,
+        "files": [],
+        "healthcheck": {
+          "intervalSec": 5,
+          "retries": 10,
+          "startPeriodSec": 0,
+          "test": [
+            "CMD-SHELL",
+            "wget -qO- http://127.0.0.1:5680/healthz",
+          ],
+          "timeoutSec": 20,
+        },
+        "image": "n8nio/runners:2.47.7",
+        "memoryMaxMb": 256,
+        "mounts": [],
+        "name": "task-runners",
+        "oomPriority": "app",
+        "ports": [],
+        "readOnlyRootfs": false,
+        "restart": "always",
+        "secretEnv": {
+          "N8N_RUNNERS_AUTH_TOKEN": "passwordXpasswordXpasswordXpassw",
+        },
+      },
+    ],
+    "envNetwork": "env-prod",
+    "id": "svc-prod",
+    "kind": "service",
+    "revision": "rev_1",
+    "volumes": [
+      {
+        "name": "svc-prod-n8n-data",
+      },
+    ],
+  },
+  "routes": [
+    {
+      "containerPort": 5678,
+      "hostPort": 25678,
+      "hostname": "n8n.acme.com",
+      "service": "n8n",
+    },
+  ],
+}
+`;
+
+exports[`uptime-kuma single service with a port-suffixed URL 1`] = `
+{
+  "generated": {},
+  "group": {
+    "containers": [
+      {
+        "aliases": [
+          "svc-uptime-kuma",
+        ],
+        "capAdd": [],
+        "dependsOn": [],
+        "env": {
+          "SERVICE_URL_UPTIMEKUMA_3001": "https://status.acme.com",
+        },
+        "excludeFromHealth": false,
+        "files": [],
+        "healthcheck": {
+          "intervalSec": 5,
+          "retries": 10,
+          "startPeriodSec": 0,
+          "test": [
+            "CMD-SHELL",
+            "extra/healthcheck",
+          ],
+          "timeoutSec": 5,
+        },
+        "image": "louislam/uptime-kuma:2",
+        "memoryMaxMb": 256,
+        "mounts": [
+          {
+            "readOnly": false,
+            "target": "/app/data",
+            "volume": "svc-prod-uptime-kuma-data",
+          },
+        ],
+        "name": "uptime-kuma",
+        "oomPriority": "app",
+        "ports": [
+          {
+            "containerPort": 3001,
+            "hostPort": 23001,
+          },
+        ],
+        "readOnlyRootfs": false,
+        "restart": "always",
+        "secretEnv": {},
+      },
+    ],
+    "envNetwork": "env-prod",
+    "id": "svc-prod",
+    "kind": "service",
+    "revision": "rev_1",
+    "volumes": [
+      {
+        "name": "svc-prod-uptime-kuma-data",
+      },
+    ],
+  },
+  "routes": [
+    {
+      "containerPort": 3001,
+      "hostPort": 23001,
+      "hostname": "status.acme.com",
+      "service": "uptime-kuma",
+    },
+  ],
+}
+`;
+
+exports[`authentik server and worker share relative binds as group volumes 1`] = `
+{
+  "generated": {
+    "SERVICE_PASSWORD_64_AUTHENTIKSERVER": "passwordXpasswordXpasswordXpasswordXpasswordXpasswordXpasswordXp",
+    "SERVICE_PASSWORD_POSTGRESQL": "passwordXpasswordXpasswordXpassw",
+    "SERVICE_USER_POSTGRESQL": "userXuserXuserXu",
+  },
+  "group": {
+    "containers": [
+      {
+        "aliases": [
+          "svc-authentik-server",
+        ],
+        "capAdd": [],
+        "command": [
+          "server",
+        ],
+        "dependsOn": [
+          {
+            "condition": "healthy",
+            "name": "postgresql",
+          },
+        ],
+        "env": {
+          "AUTHENTIK_EMAIL__FROM": "",
+          "AUTHENTIK_EMAIL__HOST": "",
+          "AUTHENTIK_EMAIL__PASSWORD": "",
+          "AUTHENTIK_EMAIL__PORT": "",
+          "AUTHENTIK_EMAIL__TIMEOUT": "",
+          "AUTHENTIK_EMAIL__USERNAME": "",
+          "AUTHENTIK_EMAIL__USE_SSL": "",
+          "AUTHENTIK_EMAIL__USE_TLS": "",
+          "AUTHENTIK_ERROR_REPORTING__ENABLED": "true",
+          "AUTHENTIK_POSTGRESQL__HOST": "postgresql",
+          "AUTHENTIK_POSTGRESQL__NAME": "authentik",
+          "AUTHENTIK_POSTGRESQL__USER": "userXuserXuserXu",
+          "SERVICE_URL_AUTHENTIKSERVER_9000": "https://auth.acme.com",
+        },
+        "excludeFromHealth": false,
+        "files": [],
+        "image": "ghcr.io/goauthentik/server:2026.8.5",
+        "memoryMaxMb": 256,
+        "mounts": [
+          {
+            "readOnly": false,
+            "target": "/data",
+            "volume": "svc-prod-data",
+          },
+          {
+            "readOnly": false,
+            "target": "/templates",
+            "volume": "svc-prod-custom-templates",
+          },
+        ],
+        "name": "authentik-server",
+        "oomPriority": "app",
+        "ports": [
+          {
+            "containerPort": 9000,
+            "hostPort": 29000,
+          },
+        ],
+        "readOnlyRootfs": false,
+        "restart": "always",
+        "secretEnv": {
+          "AUTHENTIK_POSTGRESQL__PASSWORD": "passwordXpasswordXpasswordXpassw",
+          "AUTHENTIK_SECRET_KEY": "passwordXpasswordXpasswordXpasswordXpasswordXpasswordXpasswordXp",
+        },
+      },
+      {
+        "aliases": [
+          "svc-authentik-worker",
+        ],
+        "capAdd": [],
+        "command": [
+          "worker",
+        ],
+        "dependsOn": [
+          {
+            "condition": "healthy",
+            "name": "postgresql",
+          },
+        ],
+        "env": {
+          "AUTHENTIK_EMAIL__FROM": "",
+          "AUTHENTIK_EMAIL__HOST": "",
+          "AUTHENTIK_EMAIL__PASSWORD": "",
+          "AUTHENTIK_EMAIL__PORT": "",
+          "AUTHENTIK_EMAIL__TIMEOUT": "",
+          "AUTHENTIK_EMAIL__USERNAME": "",
+          "AUTHENTIK_EMAIL__USE_SSL": "",
+          "AUTHENTIK_EMAIL__USE_TLS": "",
+          "AUTHENTIK_ERROR_REPORTING__ENABLED": "true",
+          "AUTHENTIK_POSTGRESQL__HOST": "postgresql",
+          "AUTHENTIK_POSTGRESQL__NAME": "authentik",
+          "AUTHENTIK_POSTGRESQL__USER": "userXuserXuserXu",
+        },
+        "excludeFromHealth": false,
+        "files": [],
+        "image": "ghcr.io/goauthentik/server:2026.8.5",
+        "memoryMaxMb": 256,
+        "mounts": [
+          {
+            "readOnly": false,
+            "target": "/data",
+            "volume": "svc-prod-data",
+          },
+          {
+            "readOnly": false,
+            "target": "/certs",
+            "volume": "svc-prod-certs",
+          },
+          {
+            "readOnly": false,
+            "target": "/templates",
+            "volume": "svc-prod-custom-templates",
+          },
+        ],
+        "name": "authentik-worker",
+        "oomPriority": "app",
+        "ports": [],
+        "readOnlyRootfs": false,
+        "restart": "always",
+        "secretEnv": {
+          "AUTHENTIK_POSTGRESQL__PASSWORD": "passwordXpasswordXpasswordXpassw",
+          "AUTHENTIK_SECRET_KEY": "passwordXpasswordXpasswordXpasswordXpasswordXpasswordXpasswordXp",
+        },
+        "user": "root",
+      },
+      {
+        "aliases": [
+          "svc-postgresql",
+        ],
+        "capAdd": [],
+        "dependsOn": [],
+        "env": {
+          "POSTGRES_DB": "authentik",
+          "POSTGRES_USER": "userXuserXuserXu",
+        },
+        "excludeFromHealth": false,
+        "files": [],
+        "healthcheck": {
+          "intervalSec": 2,
+          "retries": 15,
+          "startPeriodSec": 0,
+          "test": [
+            "CMD-SHELL",
+            "pg_isready -d \${POSTGRES_DB} -U \${POSTGRES_USER}",
+          ],
+          "timeoutSec": 10,
+        },
+        "image": "postgres:16-alpine",
+        "memoryMaxMb": 256,
+        "mounts": [
+          {
+            "readOnly": false,
+            "target": "/var/lib/postgresql/data",
+            "volume": "svc-prod-authentik-db",
+          },
+        ],
+        "name": "postgresql",
+        "oomPriority": "database",
+        "ports": [],
+        "readOnlyRootfs": false,
+        "restart": "always",
+        "secretEnv": {
+          "POSTGRES_PASSWORD": "passwordXpasswordXpasswordXpassw",
+        },
+      },
+    ],
+    "envNetwork": "env-prod",
+    "id": "svc-prod",
+    "kind": "service",
+    "revision": "rev_1",
+    "volumes": [
+      {
+        "name": "svc-prod-data",
+      },
+      {
+        "name": "svc-prod-custom-templates",
+      },
+      {
+        "name": "svc-prod-certs",
+      },
+      {
+        "name": "svc-prod-authentik-db",
+      },
+    ],
+  },
+  "routes": [
+    {
+      "containerPort": 9000,
+      "hostPort": 29000,
+      "hostname": "auth.acme.com",
+      "service": "authentik-server",
+    },
+  ],
+}
+`;
