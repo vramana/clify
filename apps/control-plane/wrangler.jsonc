@@ -15,6 +15,7 @@
   "vars": {
     // Public origin of this Worker, used for WebAuthn, GitHub App callbacks and install commands.
     "PUBLIC_URL": "http://localhost:8787",
+    "RELEASES_URL": "https://github.com/vramana/clify/releases/latest/download",
   },
   // Secrets (wrangler secret put): MASTER_KEY (base64, 32 bytes), SETUP_TOKEN (first owner signup).
 }

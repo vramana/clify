@@ -13,6 +13,7 @@ mod config;
 mod policy;
 mod process;
 mod protocol;
+mod update;
 
 use anyhow::{Context, bail};
 
@@ -32,7 +33,14 @@ async fn main() -> anyhow::Result<()> {
             let _token = args.get(2).context("missing enrollment token")?;
             bail!("enroll is not implemented yet")
         }
-        Some("verify-update") => bail!("verify-update is not implemented yet"),
+        Some("verify-update") => {
+            let binary = args.get(1).context("missing binary path")?;
+            let signature = args.get(2).context("missing signature path")?;
+            update::verify(
+                std::path::Path::new(binary),
+                std::path::Path::new(signature),
+            )
+        }
         Some("--version") => {
             println!("{}", env!("CARGO_PKG_VERSION"));
             Ok(())

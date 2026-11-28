@@ -6,6 +6,8 @@ export interface UiContext {
   readonly principal: Principal | null;
   /** Display name of the signed-in user, when principal is a user. */
   readonly userName?: string;
+  /** True for 5 minutes after the user passes POST /auth/reauth/verify. Required to approve plans. */
+  readonly recentlyVerified: boolean;
 }
 
 /**

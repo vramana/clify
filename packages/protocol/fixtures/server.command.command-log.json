@@ -1,0 +1,11 @@
+{
+  "v": 1,
+  "type": "command",
+  "id": "cmd_12",
+  "deadlineMs": 1795900000000,
+  "command": {
+    "_tag": "commandLog",
+    "commandId": "cmd_01",
+    "tail": 2000
+  }
+}

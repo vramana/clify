@@ -20,6 +20,7 @@ use crate::protocol::{Command, CommandError, ErrorCode, ResultData};
 mod backup;
 mod build;
 mod cleanup;
+mod command_log;
 mod deploy;
 mod health;
 mod logs;
@@ -44,6 +45,15 @@ impl Progress {
         let _ = self.tx.send((self.id.clone(), phase.to_string()));
     }
 }
+
+/// Podman container name for a container of a group. Quadlet sets `ContainerName=` to this,
+/// and build, backup and restore address containers by it.
+pub fn container_name(group_id: &str, container: &str) -> String {
+    format!("{group_id}-{container}")
+}
+
+/// Local image tag prefix for builds: `localhost/clify/<group id>:<commit>`.
+pub const LOCAL_IMAGE_PREFIX: &str = "localhost/clify/";
 
 pub struct Ctx {
     pub id: String,
@@ -127,6 +137,7 @@ pub async fn run(command: Command, ctx: Ctx) -> Outcome {
         Command::Backup(c) => backup::run(c, &ctx).await,
         Command::Restore(c) => restore::run(c, &ctx).await,
         Command::Cleanup(c) => cleanup::run(c, &ctx).await,
+        Command::Log(c) => command_log::run(c, &ctx).await,
         Command::Tunnel(c) => tunnel::run(c, &ctx).await,
     }
 }

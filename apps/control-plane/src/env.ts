@@ -12,6 +12,8 @@ export interface Env {
   readonly MASTER_KEY: string;
   /** Required to register the first owner. Unset it after setup. */
   readonly SETUP_TOKEN?: string;
+  /** Where install.sh and agent binaries are downloaded from, e.g. https://github.com/vramana/clify/releases/latest/download */
+  readonly RELEASES_URL: string;
 }
 
 export const directoryStub = (env: Env) => env.DIRECTORY.get(env.DIRECTORY.idFromName("directory"));

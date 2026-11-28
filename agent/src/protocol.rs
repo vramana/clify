@@ -240,6 +240,13 @@ pub struct CleanupCommand {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CommandLogCommand {
+    pub command_id: String,
+    pub tail: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TunnelCommand {
     pub token: String,
 }
@@ -256,6 +263,8 @@ pub enum Command {
     Backup(BackupCommand),
     Restore(RestoreCommand),
     Cleanup(CleanupCommand),
+    #[serde(rename = "commandLog")]
+    Log(CommandLogCommand),
     Tunnel(TunnelCommand),
 }
 
@@ -271,6 +280,7 @@ impl Command {
             Command::Backup(_) => "backup",
             Command::Restore(_) => "restore",
             Command::Cleanup(_) => "cleanup",
+            Command::Log(_) => "commandLog",
             Command::Tunnel(_) => "tunnel",
         }
     }

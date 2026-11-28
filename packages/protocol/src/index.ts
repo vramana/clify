@@ -198,6 +198,12 @@ export const CleanupCommand = Schema.TaggedStruct("cleanup", {
   keepImagesPerGroup: PositiveInt,
 });
 
+/** Tail of the full log the agent kept for an earlier command (`<log_dir>/<id>.log`). */
+export const CommandLogCommand = Schema.TaggedStruct("commandLog", {
+  commandId: Schema.String,
+  tail: PositiveInt,
+});
+
 export const TunnelCommand = Schema.TaggedStruct("tunnel", {
   /** cloudflared connector token for this server's tunnel. */
   token: Schema.String,
@@ -213,6 +219,7 @@ export const Command = Schema.Union([
   BackupCommand,
   RestoreCommand,
   CleanupCommand,
+  CommandLogCommand,
   TunnelCommand,
 ]);
 export type Command = typeof Command.Type;
