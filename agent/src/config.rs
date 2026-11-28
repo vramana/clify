@@ -19,6 +19,19 @@ pub struct AgentConfig {
     pub agent_token: String,
 }
 
+impl AgentConfig {
+    pub fn load(path: &std::path::Path) -> anyhow::Result<Self> {
+        use anyhow::Context as _;
+        let text = std::fs::read_to_string(path).with_context(|| {
+            format!(
+                "reading {} (run `clify-agent enroll` first)",
+                path.display()
+            )
+        })?;
+        toml::from_str(&text).with_context(|| format!("parsing {}", path.display()))
+    }
+}
+
 /// Paths under the `deployer` user's home. All created on start.
 #[derive(Debug, Clone)]
 pub struct Paths {

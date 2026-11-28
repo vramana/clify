@@ -21,6 +21,7 @@ mod backup;
 mod build;
 mod cleanup;
 mod command_log;
+mod common;
 mod deploy;
 mod health;
 mod logs;
@@ -123,6 +124,28 @@ impl From<ProcessError> for Outcome {
             _ => ErrorCode::Failed,
         };
         Outcome::fail(code, error.to_string(), tail)
+    }
+}
+
+/// Serial commands run one at a time in arrival order; the others run concurrently.
+pub fn is_serial(command: &Command) -> bool {
+    !matches!(
+        command,
+        Command::Logs(_) | Command::Health(_) | Command::Log(_)
+    )
+}
+
+/// The group a command acts on, for events about it.
+pub fn group_id(command: &Command) -> Option<&str> {
+    match command {
+        Command::Build(c) => Some(&c.group_id),
+        Command::Deploy(c) => Some(&c.group.id),
+        Command::Stop(c) | Command::Health(c) => Some(&c.group_id),
+        Command::Remove(c) => Some(&c.group_id),
+        Command::Logs(c) => Some(&c.group_id),
+        Command::Backup(c) => Some(&c.group_id),
+        Command::Restore(c) => Some(&c.group_id),
+        Command::Cleanup(_) | Command::Log(_) | Command::Tunnel(_) => None,
     }
 }
 
