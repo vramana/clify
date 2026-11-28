@@ -299,6 +299,7 @@ dependencies = [
  "futures-util",
  "hex",
  "hmac 0.13.0",
+ "libc",
  "rand 0.10.4",
  "reqwest",
  "serde",

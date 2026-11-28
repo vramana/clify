@@ -40,8 +40,12 @@ pub struct SigningInput<'a> {
 }
 
 pub struct Signed {
+    // The intermediate values are only read by the SigV4 test vectors.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub canonical_request: String,
+    #[cfg_attr(not(test), allow(dead_code))]
     pub string_to_sign: String,
+    #[cfg_attr(not(test), allow(dead_code))]
     pub signature: String,
     pub authorization: String,
 }
@@ -240,23 +244,6 @@ async fn error_for(response: reqwest::Response, what: &str) -> anyhow::Error {
     let body = response.text().await.unwrap_or_default();
     let body: String = body.chars().take(1024).collect();
     anyhow::anyhow!("S3 {what} failed with {status}: {body}")
-}
-
-/// SHA-256 (hex) and size of a file.
-pub async fn sha256_file(path: &Path) -> anyhow::Result<(String, u64)> {
-    let mut file = tokio::fs::File::open(path).await?;
-    let mut hasher = Sha256::new();
-    let mut buf = vec![0u8; 64 * 1024];
-    let mut size = 0u64;
-    loop {
-        let n = file.read(&mut buf).await?;
-        if n == 0 {
-            break;
-        }
-        hasher.update(&buf[..n]);
-        size += n as u64;
-    }
-    Ok((hex::encode(hasher.finalize()), size))
 }
 
 /// Uploads a file with one PUT. `payload_sha256` and `size` must describe the file.

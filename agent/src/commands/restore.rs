@@ -8,10 +8,11 @@ use std::path::Path;
 
 use tokio::process::Command;
 
-use super::backup::{crypt, limits, pipe, pipe_failed, require_running, s3, scratch_file};
+use super::backup::{crypt, limits, pipe, pipe_failed, require_running, scratch_file};
 use super::{Ctx, Outcome, container_name};
 use crate::process::{self, RunOptions};
 use crate::protocol::{DatabaseEngine, ErrorCode, RestoreCommand, ResultData};
+use crate::s3;
 
 pub async fn run(command: &RestoreCommand, ctx: &Ctx) -> Outcome {
     if !super::backup::safe_id(&ctx.id) {

@@ -11,12 +11,10 @@ use tokio::process::Command;
 use super::{Ctx, Outcome, container_name};
 use crate::process::{self, RunOptions};
 use crate::protocol::{BackupCommand, DatabaseEngine, ErrorCode, ResultData};
+use crate::s3;
 
 pub(super) mod crypt;
 pub(super) mod pipe;
-// Lives at `src/s3.rs`; move to `mod s3;` in main.rs once the core declares it.
-#[path = "../s3.rs"]
-pub(super) mod s3;
 
 pub async fn run(command: &BackupCommand, ctx: &Ctx) -> Outcome {
     if !safe_id(&ctx.id) {
