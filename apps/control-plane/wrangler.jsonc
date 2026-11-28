@@ -1,0 +1,20 @@
+{
+  "$schema": "../../node_modules/wrangler/config-schema.json",
+  "name": "clify",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-11-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "durable_objects": {
+    "bindings": [
+      { "name": "DIRECTORY", "class_name": "DirectoryDO" },
+      { "name": "TEAM", "class_name": "TeamDO" },
+      { "name": "SERVER", "class_name": "ServerDO" },
+    ],
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["DirectoryDO", "TeamDO", "ServerDO"] }],
+  "vars": {
+    // Public origin of this Worker, used for WebAuthn, GitHub App callbacks and install commands.
+    "PUBLIC_URL": "http://localhost:8787",
+  },
+  // Secrets (wrangler secret put): MASTER_KEY (base64, 32 bytes), SETUP_TOKEN (first owner signup).
+}

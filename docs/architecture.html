@@ -1,0 +1,2066 @@
+<title>Coolify Architecture Today</title>
+<meta name="claude:viewport-fit-sides" content="cover" />
+<link
+  rel="stylesheet"
+  href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;600;700&family=JetBrains+Mono:wght@400;500&display=swap"
+/>
+<style>
+  /* Layout: one wide diagram first, then a mapping table, then decision cards. */
+  :root {
+    --bg: #f6f7f9;
+    --surface: #ffffff;
+    --fg: #17202b;
+    --muted: #5b6676;
+    --line: #c9d0da;
+    --accent: #2f5bd3;
+    --accent-soft: #e6edfc;
+    --host: #eef1f6;
+    --server: #eef6f1;
+    --server-line: #7fb397;
+    --warn: #b4540a;
+    --warn-soft: #fdf0e3;
+    --ok: #217a4b;
+    --ok-soft: #e3f3ea;
+    --font-display: "Space Grotesk", "Segoe UI", system-ui, sans-serif;
+    --font-body: "Inter", system-ui, -apple-system, sans-serif;
+    --font-mono: "JetBrains Mono", ui-monospace, Menlo, monospace;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #11151b;
+      --surface: #1a2029;
+      --fg: #e6eaf0;
+      --muted: #98a3b3;
+      --line: #364150;
+      --accent: #7d9cf0;
+      --accent-soft: #1f2a45;
+      --host: #171d26;
+      --server: #15231c;
+      --server-line: #4f8a69;
+      --warn: #f0a25c;
+      --warn-soft: #33241a;
+      --ok: #6fcf9a;
+      --ok-soft: #17291f;
+      color-scheme: dark;
+    }
+  }
+  :root[data-theme="dark"] {
+    --bg: #11151b;
+    --surface: #1a2029;
+    --fg: #e6eaf0;
+    --muted: #98a3b3;
+    --line: #364150;
+    --accent: #7d9cf0;
+    --accent-soft: #1f2a45;
+    --host: #171d26;
+    --server: #15231c;
+    --server-line: #4f8a69;
+    --warn: #f0a25c;
+    --warn-soft: #33241a;
+    --ok: #6fcf9a;
+    --ok-soft: #17291f;
+    color-scheme: dark;
+  }
+  body {
+    background: var(--bg);
+    color: var(--fg);
+    font-family: var(--font-body);
+    font-size: 15px;
+    line-height: 1.55;
+  }
+  .wrap {
+    max-width: 1160px;
+    margin: 0 auto;
+    padding-block: 32px 64px;
+    padding-left: max(16px, env(safe-area-inset-left, 0px));
+    padding-right: max(16px, env(safe-area-inset-right, 0px));
+    display: grid;
+    gap: 40px;
+  }
+  h1,
+  h2 {
+    font-family: var(--font-display);
+    text-wrap: balance;
+    margin: 0;
+  }
+  h1 {
+    font-size: 30px;
+    letter-spacing: -0.01em;
+  }
+  h2 {
+    font-size: 21px;
+  }
+  .lede {
+    color: var(--muted);
+    max-width: 68ch;
+    margin: 8px 0 0;
+  }
+  .eyebrow {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--accent);
+  }
+  section {
+    display: grid;
+    gap: 14px;
+    min-width: 0;
+  }
+  .diagram {
+    overflow-x: auto;
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    padding: 12px;
+  }
+  .diagram svg {
+    display: block;
+    min-width: 980px;
+    width: 100%;
+    height: auto;
+  }
+  svg text {
+    font-family: var(--font-body);
+    fill: var(--fg);
+  }
+  svg .t {
+    font-size: 13px;
+    font-weight: 600;
+  }
+  svg .s {
+    font-size: 11px;
+    fill: var(--muted);
+  }
+  svg .m {
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    fill: var(--muted);
+  }
+  svg .lbl {
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    fill: var(--accent);
+  }
+  svg .zone {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    letter-spacing: 0.06em;
+    fill: var(--muted);
+  }
+  svg .host {
+    fill: var(--host);
+    stroke: var(--line);
+  }
+  svg .srv {
+    fill: var(--server);
+    stroke: var(--server-line);
+  }
+  svg .box {
+    fill: var(--surface);
+    stroke: var(--line);
+  }
+  svg .key {
+    fill: var(--accent-soft);
+    stroke: var(--accent);
+  }
+  svg .hot {
+    fill: var(--warn-soft);
+    stroke: var(--warn);
+  }
+  svg .wire {
+    stroke: var(--accent);
+    stroke-width: 1.6;
+    fill: none;
+  }
+  svg .wire-hot {
+    stroke: var(--warn);
+    stroke-width: 2;
+    fill: none;
+  }
+  svg .wire-dim {
+    stroke: var(--muted);
+    stroke-width: 1.2;
+    fill: none;
+    stroke-dasharray: 4 3;
+  }
+  svg .ah {
+    fill: var(--accent);
+  }
+  svg .ah-hot {
+    fill: var(--warn);
+  }
+  svg .ah-dim {
+    fill: var(--muted);
+  }
+  .legend {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 18px;
+    font-size: 13px;
+    color: var(--muted);
+  }
+  .legend span {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .sw {
+    width: 22px;
+    height: 3px;
+    border-radius: 2px;
+    display: inline-block;
+  }
+  .tablewrap {
+    overflow-x: auto;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    background: var(--surface);
+  }
+  table {
+    border-collapse: collapse;
+    width: 100%;
+    min-width: 720px;
+    font-size: 14px;
+  }
+  th,
+  td {
+    text-align: left;
+    padding: 10px 14px;
+    border-bottom: 1px solid var(--line);
+    vertical-align: top;
+  }
+  th {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--muted);
+    font-weight: 500;
+  }
+  tr:last-child td {
+    border-bottom: 0;
+  }
+  td:first-child {
+    font-weight: 600;
+    white-space: nowrap;
+  }
+  .cf {
+    color: var(--accent);
+    font-weight: 500;
+  }
+  .decisions {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+    gap: 14px;
+  }
+  .card {
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    padding: 16px 18px;
+    display: grid;
+    gap: 8px;
+    align-content: start;
+    min-width: 0;
+  }
+  .card.flag {
+    border-color: var(--warn);
+  }
+  .card h3 {
+    font-family: var(--font-display);
+    font-size: 16px;
+    margin: 0;
+  }
+  .card p {
+    margin: 0;
+    color: var(--muted);
+    font-size: 14px;
+  }
+  .card .rec {
+    color: var(--fg);
+  }
+  .pill {
+    justify-self: start;
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    padding: 2px 8px;
+    border-radius: 999px;
+  }
+  .p-block {
+    background: var(--warn-soft);
+    color: var(--warn);
+  }
+  .p-defer {
+    background: var(--ok-soft);
+    color: var(--ok);
+  }
+  .opts {
+    margin: 0;
+    padding-left: 18px;
+    font-size: 14px;
+    color: var(--muted);
+    display: grid;
+    gap: 2px;
+  }
+  .opts b {
+    color: var(--fg);
+    font-weight: 600;
+  }
+  .kv {
+    background: var(--warn-soft);
+    border: 1px solid var(--warn);
+    border-radius: 10px;
+    padding: 16px 18px;
+    display: grid;
+    gap: 10px;
+  }
+  .kv h3 {
+    margin: 0;
+    font-family: var(--font-display);
+    font-size: 17px;
+    color: var(--warn);
+  }
+  .kv ul {
+    margin: 0;
+    padding-left: 18px;
+    display: grid;
+    gap: 4px;
+  }
+  .kv p {
+    margin: 0;
+  }
+  svg .do {
+    fill: var(--surface);
+    stroke: var(--accent);
+    stroke-width: 1.4;
+  }
+  svg .okbox {
+    fill: var(--ok-soft);
+    stroke: var(--ok);
+  }
+  svg .wire-ok {
+    stroke: var(--ok);
+    stroke-width: 2;
+    fill: none;
+  }
+  svg .ah-ok {
+    fill: var(--ok);
+  }
+  .p-lock {
+    background: var(--accent-soft);
+    color: var(--accent);
+  }
+  .locked {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+    gap: 14px;
+  }
+  .locked > div {
+    background: var(--surface);
+    border: 1px solid var(--accent);
+    border-radius: 10px;
+    padding: 16px 18px;
+    display: grid;
+    gap: 8px;
+    align-content: start;
+  }
+  .locked h3 {
+    margin: 0;
+    font-family: var(--font-display);
+    font-size: 17px;
+  }
+  .locked p {
+    margin: 0;
+    color: var(--muted);
+    font-size: 14px;
+  }
+  .scope {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+    gap: 14px;
+  }
+  .scope .col {
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    padding: 16px 18px;
+    display: grid;
+    gap: 14px;
+    align-content: start;
+    min-width: 0;
+  }
+  .scope .keep {
+    border-color: var(--ok);
+  }
+  .scope h3 {
+    margin: 0;
+    font-family: var(--font-display);
+    font-size: 17px;
+  }
+  .scope .keep h3 {
+    color: var(--ok);
+  }
+  .scope .cut h3 {
+    color: var(--muted);
+  }
+  .scope h4 {
+    margin: 0 0 4px;
+    font-family: var(--font-mono);
+    font-size: 11px;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--muted);
+    font-weight: 500;
+  }
+  .scope ul {
+    margin: 0;
+    padding-left: 18px;
+    display: grid;
+    gap: 3px;
+    font-size: 14px;
+  }
+  .scope .cut li {
+    color: var(--muted);
+  }
+  .ask {
+    font-family: var(--font-mono);
+    font-size: 10px;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    background: var(--warn-soft);
+    color: var(--warn);
+    padding: 1px 6px;
+    border-radius: 999px;
+    white-space: nowrap;
+  }
+  .num td:nth-child(2) {
+    font-variant-numeric: tabular-nums;
+    font-weight: 600;
+    text-align: right;
+  }
+  .num th:nth-child(2) {
+    text-align: right;
+  }
+  .dot {
+    display: inline-block;
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
+    margin-right: 8px;
+    vertical-align: 1px;
+  }
+  .d-ok {
+    background: var(--ok);
+  }
+  .d-warn {
+    background: var(--warn);
+  }
+  .d-no {
+    background: var(--muted);
+  }
+  .note {
+    margin: 0;
+    color: var(--muted);
+    font-size: 14px;
+  }
+</style>
+
+<div class="wrap">
+  <header>
+    <div class="eyebrow">Rewrite plan · Workers + Durable Objects</div>
+    <h1>Coolify architecture</h1>
+    <p class="lede">
+      One Docker host runs the whole control plane. It manages your servers by running the
+      <code>ssh</code> binary against them. The orange path is the part that has no direct
+      Cloudflare equivalent.
+    </p>
+  </header>
+
+  <section>
+    <div class="eyebrow">Step 1 · Today</div>
+    <h2>One host runs the control plane</h2>
+  </section>
+
+  <section>
+    <div
+      class="diagram"
+      role="img"
+      aria-label="Coolify architecture: browser and API clients call a Laravel container on one host with Postgres and Redis; queue workers and the terminal server SSH into managed servers running Docker, a proxy, the build helper and the Sentinel agent."
+    >
+      <svg viewBox="0 0 1100 610" xmlns="http://www.w3.org/2000/svg">
+        <defs>
+          <marker
+            id="a"
+            viewBox="0 0 10 10"
+            refX="9"
+            refY="5"
+            markerWidth="7"
+            markerHeight="7"
+            orient="auto-start-reverse"
+          >
+            <path d="M0,0 L10,5 L0,10 z" class="ah" />
+          </marker>
+          <marker
+            id="ah"
+            viewBox="0 0 10 10"
+            refX="9"
+            refY="5"
+            markerWidth="7"
+            markerHeight="7"
+            orient="auto-start-reverse"
+          >
+            <path d="M0,0 L10,5 L0,10 z" class="ah-hot" />
+          </marker>
+          <marker
+            id="ad"
+            viewBox="0 0 10 10"
+            refX="9"
+            refY="5"
+            markerWidth="7"
+            markerHeight="7"
+            orient="auto-start-reverse"
+          >
+            <path d="M0,0 L10,5 L0,10 z" class="ah-dim" />
+          </marker>
+        </defs>
+
+        <!-- Callers -->
+        <text x="20" y="52" class="zone">CALLERS</text>
+        <rect x="20" y="64" width="190" height="66" rx="8" class="box" />
+        <text x="34" y="88" class="t">API · CLI · MCP</text>
+        <text x="34" y="106" class="s">Git webhooks (GitHub, GitLab,</text>
+        <text x="34" y="121" class="s">Gitea, Bitbucket) · Stripe</text>
+
+        <rect x="20" y="152" width="190" height="168" rx="8" class="box" />
+        <text x="34" y="178" class="t">Browser dashboard</text>
+        <text x="34" y="196" class="s">Livewire + Alpine UI</text>
+        <text x="34" y="211" class="s">Monaco editor, xterm.js</text>
+
+        <!-- Coolify host -->
+        <rect x="240" y="30" width="490" height="440" rx="12" class="host" />
+        <text x="256" y="52" class="zone">COOLIFY HOST · ONE VM</text>
+
+        <rect x="256" y="64" width="306" height="392" rx="10" class="box" />
+        <text x="270" y="82" class="m">coolify image · s6-overlay supervises 7 processes</text>
+
+        <rect x="270" y="92" width="278" height="108" rx="8" class="key" />
+        <text x="284" y="114" class="t">nginx + php-fpm · Laravel 12</text>
+        <text x="284" y="133" class="s">Livewire pages, REST API, webhook routes</text>
+        <text x="284" y="149" class="s">Auth: Fortify, Sanctum tokens, Socialite OAuth</text>
+        <text x="284" y="165" class="s">~70 Eloquent models, 531 migrations</text>
+        <text x="284" y="186" class="m">PHP 8.4 · ~250k lines in app/</text>
+
+        <rect x="270" y="212" width="278" height="46" rx="8" class="box" />
+        <text x="284" y="232" class="t">Reverb WebSockets</text>
+        <text x="284" y="248" class="m">:6001 · live status, deploy logs</text>
+
+        <rect x="270" y="268" width="278" height="46" rx="8" class="box" />
+        <text x="284" y="288" class="t">Terminal server (Node)</text>
+        <text x="284" y="304" class="m">:6002 · browser shell into servers</text>
+
+        <rect x="270" y="326" width="278" height="62" rx="8" class="box" />
+        <text x="284" y="347" class="t">Horizon queue workers</text>
+        <text x="284" y="364" class="s">Deploys (up to 1 h), backups, cleanup,</text>
+        <text x="284" y="379" class="s">proxy, DNS, image scans · 60+ job types</text>
+
+        <rect x="270" y="398" width="278" height="46" rx="8" class="box" />
+        <text x="284" y="418" class="t">Scheduler</text>
+        <text x="284" y="434" class="m">cron: backups, tasks, health checks</text>
+
+        <!-- State -->
+        <rect x="582" y="92" width="134" height="52" rx="8" class="box" />
+        <text x="596" y="114" class="t">PostgreSQL 15</text>
+        <text x="596" y="131" class="m">all app state</text>
+
+        <rect x="582" y="160" width="134" height="52" rx="8" class="box" />
+        <text x="596" y="182" class="t">Redis 7</text>
+        <text x="596" y="199" class="m">queue, cache, locks</text>
+
+        <rect x="582" y="228" width="134" height="66" rx="8" class="box" />
+        <text x="596" y="250" class="t">/data/coolify</text>
+        <text x="596" y="267" class="m">SSH private keys</text>
+        <text x="596" y="282" class="m">sources, backups</text>
+
+        <rect x="582" y="338" width="134" height="58" rx="8" class="hot" />
+        <text x="596" y="360" class="t">ssh binary</text>
+        <text x="596" y="377" class="m">ControlMaster mux</text>
+        <text x="596" y="390" class="m">sockets on disk</text>
+
+        <!-- Servers -->
+        <rect x="790" y="30" width="290" height="440" rx="12" class="srv" />
+        <text x="806" y="52" class="zone">YOUR SERVERS · 1..N</text>
+        <rect x="806" y="64" width="258" height="50" rx="8" class="box" />
+        <text x="820" y="85" class="t">Sentinel agent (Go)</text>
+        <text x="820" y="102" class="m">metrics + container status</text>
+        <rect x="806" y="124" width="258" height="50" rx="8" class="box" />
+        <text x="820" y="145" class="t">Traefik or Caddy proxy</text>
+        <text x="820" y="162" class="m">routing, TLS certificates</text>
+        <rect x="806" y="184" width="258" height="50" rx="8" class="box" />
+        <text x="820" y="205" class="t">coolify-helper container</text>
+        <text x="820" y="222" class="m">git clone, build, push images</text>
+        <rect x="806" y="244" width="258" height="50" rx="8" class="box" />
+        <text x="820" y="265" class="t">Docker Engine / Swarm</text>
+        <text x="820" y="282" class="m">driven by shell commands</text>
+        <rect x="806" y="304" width="258" height="150" rx="8" class="box" />
+        <text x="820" y="326" class="t">Your workloads</text>
+        <text x="820" y="345" class="s">Apps from Git, Dockerfile, Compose</text>
+        <text x="820" y="362" class="s">Postgres, MySQL, MariaDB, Mongo,</text>
+        <text x="820" y="377" class="s">Redis, KeyDB, Dragonfly, ClickHouse</text>
+        <text x="820" y="394" class="s">One-click service templates</text>
+        <text x="820" y="411" class="s">PR preview environments</text>
+        <text x="820" y="434" class="m">the Coolify host is also a server</text>
+
+        <!-- Wires: callers -->
+        <path d="M210 104 H262 V112 H270" class="wire" marker-end="url(#a)" />
+        <path d="M210 176 H270" class="wire" marker-end="url(#a)" />
+        <text x="220" y="170" class="lbl">HTTPS</text>
+        <path d="M210 235 H270" class="wire" marker-end="url(#a)" />
+        <text x="220" y="229" class="lbl">WS</text>
+        <path d="M210 291 H270" class="wire" marker-end="url(#a)" />
+        <text x="220" y="285" class="lbl">WS</text>
+
+        <!-- Wires: state -->
+        <path d="M548 118 H582" class="wire" marker-end="url(#a)" />
+        <path d="M548 186 H582" class="wire" marker-end="url(#a)" />
+        <text x="551" y="180" class="lbl">jobs</text>
+
+        <!-- Wires: SSH (hot) -->
+        <path d="M548 291 H568 V352 H582" class="wire-hot" marker-end="url(#ah)" />
+        <path d="M548 372 H582" class="wire-hot" marker-end="url(#ah)" />
+        <path d="M716 367 H806" class="wire-hot" marker-end="url(#ah)" />
+        <text x="726" y="358" class="lbl" style="fill: var(--warn)">SSH :22</text>
+        <text x="726" y="386" class="m">every command</text>
+
+        <!-- Sentinel push back -->
+        <path d="M806 80 H770 V46 H420 V92" class="wire-dim" marker-end="url(#ad)" />
+        <text x="440" y="41" class="m">Sentinel → POST /api/sentinel/push</text>
+
+        <!-- Outbound -->
+        <path d="M410 456 V486" class="wire-dim" />
+        <path d="M90 486 H1010" class="wire-dim" />
+        <path d="M90 486 V512" class="wire-dim" marker-end="url(#ad)" />
+        <path d="M300 486 V512" class="wire-dim" marker-end="url(#ad)" />
+        <path d="M510 486 V512" class="wire-dim" marker-end="url(#ad)" />
+        <path d="M720 486 V512" class="wire-dim" marker-end="url(#ad)" />
+        <path d="M930 486 V512" class="wire-dim" marker-end="url(#ad)" />
+        <text x="420" y="480" class="m">outbound HTTPS from jobs</text>
+
+        <text x="20" y="506" class="zone"></text>
+        <rect x="20" y="514" width="160" height="62" rx="8" class="box" />
+        <text x="34" y="538" class="t">S3 storage</text>
+        <text x="34" y="555" class="m">DB + volume backups</text>
+        <rect x="220" y="514" width="160" height="62" rx="8" class="box" />
+        <text x="234" y="538" class="t">Notifications</text>
+        <text x="234" y="555" class="m">email, Slack, Discord,</text>
+        <text x="234" y="568" class="m">Telegram, Pushover</text>
+        <rect x="430" y="514" width="160" height="62" rx="8" class="box" />
+        <text x="444" y="538" class="t">DNS providers</text>
+        <text x="444" y="555" class="m">managed records</text>
+        <rect x="640" y="514" width="160" height="62" rx="8" class="box" />
+        <text x="654" y="538" class="t">Cloud providers</text>
+        <text x="654" y="555" class="m">provision servers</text>
+        <rect x="850" y="514" width="160" height="62" rx="8" class="box" />
+        <text x="864" y="538" class="t">Git hosts</text>
+        <text x="864" y="555" class="m">PR comments, app tokens</text>
+      </svg>
+    </div>
+    <div class="legend">
+      <span><i class="sw" style="background: var(--accent)"></i>Request and data paths</span>
+      <span
+        ><i class="sw" style="background: var(--warn)"></i>SSH control path, the hardest part to
+        replace</span
+      >
+      <span><i class="sw" style="background: var(--muted)"></i>Push-back and outbound calls</span>
+    </div>
+  </section>
+
+  <section>
+    <div class="eyebrow">Locked</div>
+    <div class="locked">
+      <div>
+        <span class="pill p-lock">Locked</span>
+        <h3>SQLite Durable Objects are the database</h3>
+        <p>
+          Each object owns its own SQLite database. Data is split by owner (team, deployment,
+          server) instead of one shared Postgres.
+        </p>
+      </div>
+      <div>
+        <span class="pill p-lock">Locked</span>
+        <h3>Two Cloudflare primitives for the control plane</h3>
+        <p>
+          <b>Workers</b> (including static assets) and <b>Durable Objects</b> (SQLite, alarms,
+          WebSockets). No KV, D1, Queues, Workflows, Cron Triggers or R2. App traffic goes through
+          <b>Cloudflare Tunnel</b>, which runs on your servers, not in the control plane.
+        </p>
+      </div>
+      <div>
+        <span class="pill p-lock">Locked</span>
+        <h3>Agent dials out</h3>
+        <p>
+          Each server runs an agent that connects out to its Server DO over a WebSocket. No SSH from
+          the cloud, and no login key stored in Cloudflare.
+        </p>
+      </div>
+      <div>
+        <span class="pill p-lock">Locked</span>
+        <h3>Rootless Podman, one user</h3>
+        <p>
+          Agent, cloudflared, builds and apps all run as <code>deployer</code> with no sudo. Root is
+          used once, by the install script. Per-project users can come later.
+        </p>
+      </div>
+      <div>
+        <span class="pill p-lock">Locked</span>
+        <h3>Cloudflare Tunnel for app traffic</h3>
+        <p>
+          No Caddy or Traefik. Routes and DNS are set through the Cloudflare API. Servers have no
+          inbound ports.
+        </p>
+      </div>
+      <div>
+        <span class="pill p-lock">Locked</span>
+        <h3>Three Durable Object classes</h3>
+        <p>
+          Directory (one, global), Team (one per team), Server (one per server). Deploys queue in
+          the Server DO, one at a time.
+        </p>
+      </div>
+      <div>
+        <span class="pill p-lock">Locked</span>
+        <h3>GitHub, Dockerfile, Postgres and Redis</h3>
+        <p>
+          GitHub is the only forge. Apps build from a Dockerfile. Managed databases are Postgres and
+          Redis with scheduled S3 backups. Coolify service templates are supported.
+        </p>
+      </div>
+      <div>
+        <span class="pill p-lock">Locked</span>
+        <h3>Self-hosted, no billing</h3>
+        <p>
+          Each install runs in its owner's Cloudflare account. Teams are for sharing access, not for
+          charging. No Stripe, plans or usage limits.
+        </p>
+      </div>
+      <div>
+        <span class="pill p-lock">Locked</span>
+        <h3>Structured commands only, no terminal</h3>
+        <p>
+          The agent accepts a fixed set of typed commands, such as build, deploy, stop, logs,
+          backup, restore, health and cleanup. It has no shell command and no PTY, and the dashboard
+          has no terminal.
+        </p>
+      </div>
+      <div>
+        <span class="pill p-lock">Locked</span>
+        <h3>coolify.json, minimal UI</h3>
+        <p>
+          Resources are defined only in <code>coolify.json</code> (a strict subset of Coolify's v1
+          format). The UI handles credentials, approvals and read-only status.
+        </p>
+      </div>
+      <div>
+        <span class="pill p-lock">Locked</span>
+        <h3>Contained builds on each server</h3>
+        <p>
+          No registry. Builds run on the target server with a memory cap, one at a time, under the
+          hardening rules in step 8.
+        </p>
+      </div>
+      <div>
+        <span class="pill p-lock">Locked</span>
+        <h3>New agent in Rust</h3>
+        <p>
+          A new single static binary replaces Sentinel and SSH. It speaks the typed command protocol
+          over one outbound WebSocket and enforces the local policy file.
+        </p>
+      </div>
+      <div>
+        <span class="pill p-lock">Locked</span>
+        <h3>No template opt-ins</h3>
+        <p>No Podman socket, public TCP ports or UDP ports for any container.</p>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <div class="eyebrow">Step 2 · Target</div>
+    <h2>Coolify on Workers + Durable Objects</h2>
+    <p class="lede">
+      One Worker routes every request to the Durable Object that owns the data. Servers run an agent
+      that connects out to its Server object, so the cloud never opens SSH.
+    </p>
+    <div
+      class="diagram"
+      role="img"
+      aria-label="Target architecture: browser and API clients call one Worker, which routes to three Durable Object classes: Directory, Team and Server. An agent on each server connects out over a WebSocket to its Server object."
+    >
+      <svg viewBox="0 0 1100 600" xmlns="http://www.w3.org/2000/svg">
+        <defs>
+          <marker
+            id="b"
+            viewBox="0 0 10 10"
+            refX="9"
+            refY="5"
+            markerWidth="7"
+            markerHeight="7"
+            orient="auto-start-reverse"
+          >
+            <path d="M0,0 L10,5 L0,10 z" class="ah" />
+          </marker>
+          <marker
+            id="bo"
+            viewBox="0 0 10 10"
+            refX="9"
+            refY="5"
+            markerWidth="7"
+            markerHeight="7"
+            orient="auto-start-reverse"
+          >
+            <path d="M0,0 L10,5 L0,10 z" class="ah-ok" />
+          </marker>
+          <marker
+            id="bd"
+            viewBox="0 0 10 10"
+            refX="9"
+            refY="5"
+            markerWidth="7"
+            markerHeight="7"
+            orient="auto-start-reverse"
+          >
+            <path d="M0,0 L10,5 L0,10 z" class="ah-dim" />
+          </marker>
+        </defs>
+
+        <text x="20" y="52" class="zone">CALLERS</text>
+        <rect x="20" y="64" width="190" height="92" rx="8" class="box" />
+        <text x="34" y="88" class="t">Browser dashboard</text>
+        <text x="34" y="106" class="s">SPA served by the Worker</text>
+        <text x="34" y="121" class="s">HTTPS only</text>
+        <text x="34" y="142" class="m">settings + status page</text>
+
+        <rect x="20" y="214" width="190" height="66" rx="8" class="box" />
+        <text x="34" y="238" class="t">GitHub webhooks</text>
+        <text x="34" y="256" class="s">API tokens</text>
+
+        <!-- Cloudflare zone -->
+        <rect x="240" y="30" width="520" height="440" rx="12" class="host" />
+        <text x="256" y="52" class="zone">CLOUDFLARE · 2 PRIMITIVES</text>
+
+        <rect x="264" y="64" width="476" height="70" rx="8" class="key" />
+        <text x="278" y="88" class="t">Worker</text>
+        <text x="278" y="106" class="s">
+          Routes API, webhooks, auth and WebSocket upgrades to the right object.
+        </text>
+        <text x="278" y="122" class="m">stateless · serves the SPA from static assets</text>
+
+        <rect x="264" y="174" width="216" height="116" rx="8" class="do" />
+        <text x="278" y="196" class="t">Directory DO</text>
+        <text x="420" y="196" class="m">× 1</text>
+        <text x="278" y="215" class="s">Users, sessions, API tokens</text>
+        <text x="278" y="231" class="s">Team list per user</text>
+        <text x="278" y="247" class="s">Domain claims (unique)</text>
+        <text x="278" y="263" class="s">Agent token, GitHub install → team</text>
+        <text x="278" y="281" class="m">SQLite</text>
+
+        <rect x="524" y="174" width="216" height="116" rx="8" class="do" />
+        <text x="538" y="196" class="t">Team DO</text>
+        <text x="652" y="196" class="m">× per team</text>
+        <text x="538" y="215" class="s">Projects, apps, services</text>
+        <text x="538" y="231" class="s">Env vars, keys (encrypted)</text>
+        <text x="538" y="247" class="s">coolify.json plans, approvals</text>
+        <text x="538" y="263" class="s">Backup schedule drives alarm</text>
+        <text x="538" y="281" class="m">SQLite · alarm</text>
+
+        <rect x="264" y="318" width="476" height="128" rx="8" class="do" />
+        <text x="278" y="340" class="t">Server DO</text>
+        <text x="650" y="340" class="m">× per server</text>
+        <text x="278" y="362" class="s">Holds the agent connection</text>
+        <text x="278" y="379" class="s">Deploy queue, one at a time</text>
+        <text x="278" y="396" class="s">Each deploy's state and result log</text>
+        <text x="520" y="362" class="s">Last seen, latest metrics</text>
+        <text x="520" y="379" class="s">Backup runs</text>
+        <text x="520" y="396" class="s">Retries and timeouts by alarm</text>
+        <text x="278" y="434" class="m">SQLite · alarm · WebSocket to the agent only</text>
+
+        <!-- Servers -->
+        <rect x="800" y="30" width="280" height="440" rx="12" class="srv" />
+        <text x="816" y="52" class="zone">YOUR SERVERS · 1..N</text>
+        <rect x="816" y="64" width="248" height="92" rx="8" class="okbox" />
+        <text x="830" y="86" class="t">Agent (new, Rust)</text>
+        <text x="830" y="104" class="s">Runs as user deployer, no sudo</text>
+        <text x="830" y="120" class="s">Replaces SSH and Sentinel:</text>
+        <text x="830" y="135" class="s">typed commands, logs, metrics</text>
+        <rect x="816" y="166" width="248" height="46" rx="8" class="box" />
+        <text x="830" y="187" class="t">cloudflared (Tunnel)</text>
+        <text x="830" y="203" class="m">app traffic, no open ports</text>
+        <rect x="816" y="222" width="248" height="46" rx="8" class="box" />
+        <text x="830" y="243" class="t">Contained builds</text>
+        <text x="830" y="259" class="m">memory cap, one at a time</text>
+        <rect x="816" y="278" width="248" height="46" rx="8" class="box" />
+        <text x="830" y="299" class="t">Podman + Quadlet</text>
+        <text x="830" y="315" class="m">no daemon, systemd --user</text>
+        <rect x="816" y="334" width="248" height="112" rx="8" class="box" />
+        <text x="830" y="356" class="t">Your workloads</text>
+        <text x="830" y="374" class="s">Apps, databases, templates</text>
+        <text x="830" y="389" class="s">An app and its DB share a server</text>
+        <text x="830" y="410" class="m">no root, no inbound ports</text>
+
+        <!-- Callers to Worker -->
+        <path d="M210 99 H264" class="wire" marker-end="url(#b)" />
+        <text x="216" y="92" class="lbl">HTTPS</text>
+        <path d="M210 247 H228 V122 H264" class="wire" marker-end="url(#b)" />
+
+        <!-- Worker to DOs -->
+        <path d="M372 134 V174" class="wire" marker-end="url(#b)" />
+        <text x="380" y="158" class="lbl">auth</text>
+        <path d="M632 134 V174" class="wire" marker-end="url(#b)" />
+        <text x="640" y="158" class="lbl">read / write</text>
+        <!-- Team queues deploys -->
+        <path d="M632 290 V318" class="wire" marker-end="url(#b)" />
+        <text x="640" y="309" class="lbl">deploy</text>
+
+        <!-- Agent dials out -->
+        <path d="M816 110 H780 V382 H740" class="wire-ok" marker-end="url(#bo)" />
+        <text x="696" y="470" class="lbl" style="fill: var(--ok)"></text>
+        <text x="786" y="250" class="lbl" style="fill: var(--ok)" transform="rotate(90 786 250)">
+          WSS · agent dials out
+        </text>
+
+        <!-- Outbound -->
+        <path d="M500 470 V490" class="wire-dim" />
+        <path d="M130 490 H970" class="wire-dim" />
+        <path d="M130 490 V512" class="wire-dim" marker-end="url(#bd)" />
+        <path d="M410 490 V512" class="wire-dim" marker-end="url(#bd)" />
+        <path d="M690 490 V512" class="wire-dim" marker-end="url(#bd)" />
+        <path d="M970 490 V512" class="wire-dim" marker-end="url(#bd)" />
+        <text x="510" y="484" class="m">outbound fetch() from objects</text>
+        <rect x="40" y="514" width="180" height="62" rx="8" class="box" />
+        <text x="54" y="538" class="t">Your S3 bucket</text>
+        <text x="54" y="555" class="m">encrypted backups</text>
+        <rect x="320" y="514" width="180" height="62" rx="8" class="box" />
+        <text x="334" y="538" class="t">Notifications</text>
+        <text x="334" y="555" class="m">one alert webhook</text>
+        <rect x="600" y="514" width="180" height="62" rx="8" class="box" />
+        <text x="614" y="538" class="t">GitHub API</text>
+        <text x="614" y="555" class="m">files, tokens, statuses</text>
+        <rect x="880" y="514" width="180" height="62" rx="8" class="box" />
+        <text x="894" y="538" class="t">Cloudflare API</text>
+        <text x="894" y="555" class="m">Tunnel routes, DNS</text>
+      </svg>
+    </div>
+    <div class="legend">
+      <span><i class="sw" style="background: var(--accent)"></i>Request and RPC paths</span>
+      <span
+        ><i class="sw" style="background: var(--ok)"></i>Agent connection, which replaces SSH</span
+      >
+      <span><i class="sw" style="background: var(--muted)"></i>Outbound calls</span>
+    </div>
+  </section>
+
+  <section>
+    <div class="eyebrow">Example walk-through</div>
+    <h2>A git push, before and after</h2>
+    <div class="tablewrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Step</th>
+            <th>Today</th>
+            <th>On Workers + Durable Objects</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>1. Webhook</td>
+            <td>A Laravel route writes a queue row and pushes a Redis job.</td>
+            <td>
+              The Worker checks the signature and calls the Team DO, which plans coolify.json and
+              queues a deploy on the Server DO.
+            </td>
+          </tr>
+          <tr>
+            <td>2. Claim</td>
+            <td>Postgres row plus Redis lock stops two deploys of one app.</td>
+            <td>
+              The Server DO runs one deploy at a time, so two builds never compete for memory. No
+              lock needed.
+            </td>
+          </tr>
+          <tr>
+            <td>3. Build</td>
+            <td>A Horizon worker SSHes in and runs the helper for up to 1 hour.</td>
+            <td>
+              The agent gets a one-hour, read-only GitHub token for that repo, downloads the commit
+              tarball and runs a capped rootless build.
+            </td>
+          </tr>
+          <tr>
+            <td>4. Logs</td>
+            <td>Each line saved to Postgres, then broadcast through Reverb.</td>
+            <td>
+              The agent keeps the full log on the server and sends the result and last 200 lines.
+              The status page fetches the full log on request.
+            </td>
+          </tr>
+          <tr>
+            <td>5. Roll out</td>
+            <td>Compose files written over SSH, then health checks.</td>
+            <td>
+              Next step in the state machine: a <code>deploy</code> command, then a
+              <code>healthcheck</code> command. An alarm fires if the agent goes quiet.
+            </td>
+          </tr>
+          <tr>
+            <td>6. Report</td>
+            <td>Status update, PR comment, notifications.</td>
+            <td>
+              The Server DO reports to the Team DO, which sets the GitHub commit status and sends a
+              failure alert.
+            </td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section>
+    <div class="eyebrow">Replacement map</div>
+    <h2>What each part becomes</h2>
+    <div class="tablewrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Today</th>
+            <th>Becomes</th>
+            <th>Instead of</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>Laravel app + Livewire UI</td>
+            <td class="cf">One Worker (TypeScript) + SPA in static assets</td>
+            <td>-</td>
+          </tr>
+          <tr>
+            <td>PostgreSQL</td>
+            <td class="cf">SQLite in Directory, Team and Server DOs</td>
+            <td>D1, KV</td>
+          </tr>
+          <tr>
+            <td>Redis queue + Horizon</td>
+            <td class="cf">A jobs table in the owning DO, worked by its alarm</td>
+            <td>Queues, Workflows</td>
+          </tr>
+          <tr>
+            <td>Scheduler</td>
+            <td class="cf">Team DO schedule table. The alarm is set to the next due time.</td>
+            <td>Cron Triggers</td>
+          </tr>
+          <tr>
+            <td>Redis cache + locks</td>
+            <td class="cf">Not needed. Each DO handles one request at a time.</td>
+            <td>KV</td>
+          </tr>
+          <tr>
+            <td>Reverb WebSockets</td>
+            <td class="cf">
+              Removed. The status page loads on request. Only agents hold WebSockets.
+            </td>
+            <td>-</td>
+          </tr>
+          <tr>
+            <td>Terminal server</td>
+            <td class="cf">Removed. No shell access from the dashboard.</td>
+            <td>-</td>
+          </tr>
+          <tr>
+            <td>ssh binary + ControlMaster</td>
+            <td class="cf">Agent on each server, connected to its Server DO</td>
+            <td>Tunnel, SSH in a Worker</td>
+          </tr>
+          <tr>
+            <td>/data/coolify volume</td>
+            <td class="cf">
+              Keys encrypted in Team DO SQLite. Backups go to the user's S3 bucket.
+            </td>
+            <td>R2</td>
+          </tr>
+          <tr>
+            <td>Sentinel</td>
+            <td class="cf">Folded into the agent</td>
+            <td>-</td>
+          </tr>
+          <tr>
+            <td>Docker Engine as root</td>
+            <td class="cf">Rootless Podman + Quadlet under one unprivileged user</td>
+            <td>Rootful Docker</td>
+          </tr>
+          <tr>
+            <td>Traefik with docker.sock</td>
+            <td class="cf">
+              Cloudflare Tunnel. A cloudflared connector on each server; routes set through the
+              Cloudflare API.
+            </td>
+            <td>Caddy, Traefik</td>
+          </tr>
+          <tr>
+            <td>Let's Encrypt certificates</td>
+            <td class="cf">Cloudflare edge certificates</td>
+            <td>ACME on the server</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section>
+    <div class="eyebrow">Step 3 · Server security</div>
+    <h2>No root on your servers after install</h2>
+    <p class="lede">
+      Today Coolify keeps a root key and every container goes through a root daemon. The proposal
+      runs the agent, the proxy and all apps as one unprivileged user with rootless Podman. Root is
+      used once, by the install script.
+    </p>
+    <div
+      class="diagram"
+      role="img"
+      aria-label="Before: the control plane SSHes in as root and everything runs under the root Docker daemon. After: the agent and cloudflared dial out, and the agent, cloudflared, Podman and apps all run as an unprivileged user called deployer."
+    >
+      <svg viewBox="0 0 1100 430" xmlns="http://www.w3.org/2000/svg">
+        <defs>
+          <marker
+            id="c"
+            viewBox="0 0 10 10"
+            refX="9"
+            refY="5"
+            markerWidth="7"
+            markerHeight="7"
+            orient="auto-start-reverse"
+          >
+            <path d="M0,0 L10,5 L0,10 z" class="ah-hot" />
+          </marker>
+          <marker
+            id="co"
+            viewBox="0 0 10 10"
+            refX="9"
+            refY="5"
+            markerWidth="7"
+            markerHeight="7"
+            orient="auto-start-reverse"
+          >
+            <path d="M0,0 L10,5 L0,10 z" class="ah-ok" />
+          </marker>
+        </defs>
+
+        <!-- Today -->
+        <text x="20" y="24" class="zone">TODAY · COOLIFY</text>
+        <rect x="140" y="36" width="270" height="44" rx="8" class="box" />
+        <text x="154" y="56" class="t">Control plane</text>
+        <text x="154" y="72" class="m">stores the root SSH private key</text>
+        <path d="M275 80 V116" class="wire-hot" marker-end="url(#c)" />
+        <text x="285" y="102" class="lbl" style="fill: var(--warn)">
+          SSH as root · port 22 open
+        </text>
+
+        <rect x="20" y="118" width="510" height="300" rx="12" class="hot" />
+        <text x="36" y="140" class="zone" style="fill: var(--warn)">RUNS AS ROOT</text>
+        <rect x="36" y="150" width="478" height="44" rx="8" class="box" />
+        <text x="50" y="170" class="t">dockerd</text>
+        <text x="50" y="186" class="m">root daemon, every container goes through it</text>
+        <rect x="36" y="202" width="478" height="44" rx="8" class="box" />
+        <text x="50" y="222" class="t">Traefik + Sentinel</text>
+        <text x="50" y="238" class="m">mount docker.sock, which equals root on the host</text>
+        <rect x="36" y="254" width="478" height="44" rx="8" class="box" />
+        <text x="50" y="274" class="t">coolify-helper builds</text>
+        <text x="50" y="290" class="m">docker.sock again, runs your repo's Dockerfile</text>
+        <rect x="36" y="306" width="478" height="44" rx="8" class="box" />
+        <text x="50" y="326" class="t">Your apps</text>
+        <text x="50" y="342" class="m">container root is host root after an escape</text>
+        <rect x="36" y="358" width="478" height="44" rx="8" class="box" />
+        <text x="50" y="378" class="t">/data/coolify · /root/.ssh</text>
+        <text x="50" y="394" class="m">keys and backups readable by all of the above</text>
+
+        <!-- Proposed -->
+        <text x="570" y="24" class="zone">PROPOSED · ROOTLESS PODMAN</text>
+        <rect x="690" y="36" width="270" height="44" rx="8" class="box" />
+        <text x="704" y="56" class="t">Server DO</text>
+        <text x="704" y="72" class="m">holds no key that can log in</text>
+        <path d="M825 166 V82" class="wire-ok" marker-end="url(#co)" />
+        <text x="835" y="102" class="lbl" style="fill: var(--ok)">agent dials out · WSS 443</text>
+
+        <rect x="570" y="118" width="510" height="300" rx="12" class="host" />
+        <text x="586" y="140" class="zone">HOST ROOT · USED ONCE BY THE INSTALL SCRIPT</text>
+        <rect x="586" y="148" width="478" height="262" rx="10" class="okbox" />
+        <text x="600" y="164" class="zone" style="fill: var(--ok)">USER deployer · NO SUDO</text>
+        <rect x="600" y="168" width="450" height="40" rx="8" class="box" />
+        <text x="614" y="186" class="t">Agent</text>
+        <text x="614" y="201" class="m">systemd user service · typed commands only</text>
+        <rect x="600" y="214" width="450" height="40" rx="8" class="box" />
+        <text x="614" y="232" class="t">cloudflared</text>
+        <text x="614" y="247" class="m">dials out to Cloudflare · forwards to 127.0.0.1 ports</text>
+        <rect x="600" y="260" width="450" height="40" rx="8" class="box" />
+        <text x="614" y="278" class="t">Podman + Quadlet</text>
+        <text x="614" y="293" class="m">no daemon · systemd --user runs each app</text>
+        <rect x="600" y="306" width="450" height="40" rx="8" class="box" />
+        <text x="614" y="324" class="t">Rootless builds</text>
+        <text x="614" y="339" class="m">podman build inside a user namespace</text>
+        <rect x="600" y="352" width="450" height="48" rx="8" class="box" />
+        <text x="614" y="371" class="t">Your apps</text>
+        <text x="614" y="388" class="m">root in a container = uid 100000+ on the host</text>
+      </svg>
+    </div>
+    <div class="legend">
+      <span><i class="sw" style="background: var(--warn)"></i>Root-level access</span>
+      <span><i class="sw" style="background: var(--ok)"></i>Unprivileged user</span>
+    </div>
+
+    <div class="tablewrap">
+      <table>
+        <thead>
+          <tr>
+            <th>If this is compromised</th>
+            <th>Today</th>
+            <th>Rootless Podman</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>Control plane</td>
+            <td>Root shell on every server</td>
+            <td>
+              Can run and stop your apps as <code>deployer</code>. Cannot touch the OS, sshd or
+              other users.
+            </td>
+          </tr>
+          <tr>
+            <td>Stored credential leaks</td>
+            <td>Root SSH from anywhere</td>
+            <td>Agent token only. It can't log in to anything.</td>
+          </tr>
+          <tr>
+            <td>One app</td>
+            <td>A container escape gives host root</td>
+            <td>An escape gives an unprivileged uid with no sudo</td>
+          </tr>
+          <tr>
+            <td>The proxy</td>
+            <td>Holds docker.sock, so it is root</td>
+            <td>cloudflared holds a tunnel token. It can only forward traffic.</td>
+          </tr>
+          <tr>
+            <td>Network exposure</td>
+            <td>Ports 22, 80, 443 open to the internet</td>
+            <td>
+              No inbound ports. The firewall can deny all incoming traffic. Keep SSH for yourself,
+              limited to your IP.
+            </td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section>
+    <div class="eyebrow">Install once as root, then never again</div>
+    <h2>What the install script does</h2>
+    <div class="tablewrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Step</th>
+            <th>Why it needs root</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>Install Podman, passt, cloudflared and the agent binary</td>
+            <td>Package install</td>
+          </tr>
+          <tr>
+            <td>Create user <code>deployer</code> with subuid/subgid ranges, no sudo</td>
+            <td>User namespaces map container users onto these ids</td>
+          </tr>
+          <tr>
+            <td><code>loginctl enable-linger deployer</code></td>
+            <td>Keeps the user's services running after reboot without a login</td>
+          </tr>
+          <tr>
+            <td>Firewall: deny all inbound</td>
+            <td>Nothing on the server listens publicly</td>
+          </tr>
+          <tr>
+            <td>Check cgroup v2 delegation</td>
+            <td>Needed for memory and CPU limits on rootless containers</td>
+          </tr>
+          <tr>
+            <td>Enable unattended OS updates</td>
+            <td>Updates the OS without giving the agent root</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section>
+    <div class="eyebrow">Trade-offs</div>
+    <h2>What we give up from Coolify</h2>
+    <div class="decisions">
+      <div class="card">
+        <h3>Templates that need the Docker socket</h3>
+        <p>
+          Portainer, Watchtower and similar one-click services don't get a socket. We drop them or
+          replace them with agent features.
+        </p>
+      </div>
+      <div class="card">
+        <h3>Privileged and host-network apps</h3>
+        <p>
+          VPN templates (WireGuard, Tailscale), <code>privileged: true</code> and
+          <code>NET_ADMIN</code> are blocked or limited.
+        </p>
+      </div>
+      <div class="card">
+        <h3>Docker Swarm</h3>
+        <p>
+          Not supported by Podman. Multi-server stays one app per server, as most Coolify setups use
+          it.
+        </p>
+      </div>
+      <div class="card">
+        <h3>Compose compatibility</h3>
+        <p>
+          The agent turns Compose files into Quadlet units. Most files work, but some Compose
+          options won't map, so templates need testing.
+        </p>
+      </div>
+      <div class="card">
+        <h3>Volume backups</h3>
+        <p>
+          Volume files belong to mapped uids. The agent uses <code>podman volume export</code> or
+          <code>podman unshare</code> to read them.
+        </p>
+      </div>
+      <div class="card">
+        <h3>Domains must be on Cloudflare</h3>
+        <p>
+          Tunnel routes need the domain's DNS on Cloudflare. A client domain hosted elsewhere needs
+          Cloudflare for SaaS custom hostnames or a move to Cloudflare.
+        </p>
+      </div>
+      <div class="card">
+        <h3>Cloudflare edge limits apply to apps</h3>
+        <p>
+          On the free plan: uploads capped at 100 MB per request, and requests time out after about
+          100 seconds. Cloudflare's terms limit serving lots of video or large files through the
+          CDN.
+        </p>
+      </div>
+      <div class="card">
+        <h3>No public database ports</h3>
+        <p>
+          Coolify can expose a database on a public port. Through a Tunnel, raw TCP needs
+          <code>cloudflared</code> on the client side too. Treat that as a feature, not a gap.
+        </p>
+      </div>
+      <div class="card">
+        <h3>Cloudflare outage takes apps offline</h3>
+        <p>
+          Today the control plane can go down while apps keep serving. With Tunnel, app traffic also
+          depends on Cloudflare.
+        </p>
+      </div>
+      <div class="card">
+        <h3>Host requirements</h3>
+        <p>
+          A recent distro with cgroup v2 and Podman with Quadlet support (4.4 or newer). I haven't
+          checked versions per distro.
+        </p>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <div class="eyebrow">Step 4 · v1 scope · proposed</div>
+    <h2>Keep the deploy loop, cut the rest</h2>
+    <p class="lede">
+      The keep list is what it takes to push code, run it, back up its database and know when it
+      breaks. Everything else is cut from v1. Items marked <span class="ask">check</span> depend on
+      what you use today.
+    </p>
+    <div class="scope">
+      <div class="col keep">
+        <h3>Keep · 16</h3>
+        <div class="grp">
+          <h4>Deploy</h4>
+          <ul>
+            <li>
+              Apps from GitHub only, through one GitHub App: private repos, push webhooks, commit
+              status
+            </li>
+            <li>Dockerfile builds only</li>
+            <li>Coolify service templates (373 active)</li>
+            <li>Your own Compose file, using the template engine</li>
+            <li>Rollback with git revert</li>
+            <li>Everything defined in <code>coolify.json</code>, applied on push</li>
+            <li>Env vars per branch environment; secrets set in the UI, encrypted</li>
+            <li>Domains through Tunnel</li>
+          </ul>
+        </div>
+        <div class="grp">
+          <h4>Data</h4>
+          <ul>
+            <li>Managed Postgres and Redis</li>
+            <li>Scheduled backups of both to S3, with restore</li>
+          </ul>
+        </div>
+        <div class="grp">
+          <h4>Operate</h4>
+          <ul>
+            <li>Deploy logs and app logs</li>
+            <li>Health checks, memory and CPU limits</li>
+            <li>Server disk, memory and CPU at a glance, plus image cleanup</li>
+            <li>Failure alerts to one webhook (Discord or Slack format)</li>
+          </ul>
+        </div>
+        <div class="grp">
+          <h4>People</h4>
+          <ul>
+            <li>Teams, invitations, owner and member roles</li>
+            <li>Passkey login and API tokens</li>
+          </ul>
+        </div>
+      </div>
+      <div class="col cut">
+        <h3>Cut from v1</h3>
+        <div class="grp">
+          <h4>Multi-user and billing</h4>
+          <ul>
+            <li>All billing: Stripe, subscriptions, plans, usage limits</li>
+            <li>Admin panel, fine-grained roles</li>
+            <li>7 OAuth login providers, email verification, 2FA (passkeys instead)</li>
+          </ul>
+        </div>
+        <div class="grp">
+          <h4>Build options</h4>
+          <ul>
+            <li>Nixpacks, Railpack, static and Compose-from-Git build packs</li>
+            <li>GitLab, Gitea and Bitbucket sources, deploy-key repos</li>
+            <li>PR preview environments</li>
+            <li>Docker registries, image push between servers</li>
+          </ul>
+        </div>
+        <div class="grp">
+          <h4>Databases</h4>
+          <ul>
+            <li>MySQL, MariaDB, MongoDB, KeyDB, Dragonfly, ClickHouse</li>
+            <li>Public database ports, volume backups, S3 replicas</li>
+          </ul>
+        </div>
+        <div class="grp">
+          <h4>Server management</h4>
+          <ul>
+            <li>Proxy management, DNS provider management, CA certificates</li>
+            <li>Cloud provisioning (cloud tokens, cloud-init)</li>
+            <li>Swarm, Sysbox, GitHub Actions runners, server transfer</li>
+            <li>All terminal access: host shell, container shell and one-off container commands</li>
+          </ul>
+        </div>
+        <div class="grp">
+          <h4>Extras</h4>
+          <ul>
+            <li>Image scanning and SBOMs, traffic analytics, log drains</li>
+            <li>
+              Most of the UI: resource editing, canvas views, fleet metrics, global search, tags,
+              stars
+            </li>
+            <li>External secret managers, export and import of config</li>
+            <li>File browser, maintenance mode, scheduled tasks</li>
+            <li>Email, Telegram, Pushover notifications</li>
+            <li>MCP server, onboarding wizard, changelog, self-update UI</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+    <div class="kv" style="background: var(--accent-soft); border-color: var(--accent)">
+      <h3 style="color: var(--accent)">Teams stay</h3>
+      <p>
+        The Directory and Team objects stay separate: <b>3 Durable Object classes</b> (Directory,
+        Team, Server). Every request is checked against the caller's team membership in the
+        Directory object before it reaches a Team object.
+      </p>
+    </div>
+  </section>
+
+  <section>
+    <div class="eyebrow">Step 5 · Service templates</div>
+    <h2>Coolify templates on rootless Podman and Tunnel</h2>
+    <p class="lede">
+      Coolify ships 404 template files, 373 of them active. Each is a Compose file plus Coolify's
+      own extensions. I sorted the active ones by what they need from the server.
+    </p>
+    <div class="tablewrap">
+      <table class="num">
+        <thead>
+          <tr>
+            <th>Group</th>
+            <th>Templates</th>
+            <th>What happens</th>
+            <th>Examples</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><span class="dot d-ok"></span>Works as is</td>
+            <td>306</td>
+            <td>
+              Web app behind Tunnel. Includes authentik and Supabase with their optional Docker
+              socket mount removed.
+            </td>
+            <td>Plausible, n8n, Immich, Ghost, Metabase</td>
+          </tr>
+          <tr>
+            <td><span class="dot d-ok"></span>Extra capabilities</td>
+            <td>8</td>
+            <td>
+              Capabilities apply inside the user namespace, so these should run. Each needs a test.
+            </td>
+            <td>changedetection, AnythingLLM, Airbyte</td>
+          </tr>
+          <tr>
+            <td><span class="dot d-warn"></span>Web works, extra port doesn't</td>
+            <td>19</td>
+            <td>
+              The web UI works. Git over SSH, SMTP, MQTT and AMQP need a public TCP port that Tunnel
+              can't serve.
+            </td>
+            <td>Gitea, Forgejo, GitLab, Stalwart, RabbitMQ</td>
+          </tr>
+          <tr>
+            <td><span class="dot d-warn"></span>Needs a container socket</td>
+            <td>14</td>
+            <td>Not supported. No container gets a Podman socket.</td>
+            <td>Portainer, Dozzle, Homarr, CI runners</td>
+          </tr>
+          <tr>
+            <td><span class="dot d-no"></span>Not web traffic</td>
+            <td>13</td>
+            <td>Game servers, WebRTC and UDP services. They need open inbound ports.</td>
+            <td>Minecraft, Jitsi, LiveKit, Syncthing</td>
+          </tr>
+          <tr>
+            <td><span class="dot d-no"></span>Needs host access</td>
+            <td>11</td>
+            <td>Host network, kernel modules or devices. Rootless can't provide these.</td>
+            <td>WireGuard, Pi-hole, Tailscale, Home Assistant</td>
+          </tr>
+          <tr>
+            <td><span class="dot d-warn"></span>Not checked</td>
+            <td>2</td>
+            <td>My YAML parser rejected them, but Coolify's parser accepts them.</td>
+            <td>Langfuse, Gramps Web</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="note">
+      314 of 373 (84%) should run with no changes. Two are ruled out by our choices: 11 by rootless
+      and 13 by Tunnel.
+    </p>
+
+    <div class="decisions">
+      <div class="card">
+        <h3>What the engine must implement</h3>
+        <ul class="opts">
+          <li>
+            <b>Magic variables</b>: <code>SERVICE_PASSWORD_*</code>, <code>SERVICE_USER_*</code>,
+            <code>SERVICE_URL_*</code> / <code>FQDN</code> with port suffix, <code>BASE64</code>,
+            <code>HEX</code>
+          </li>
+          <li>
+            <b>Header comments</b>: <code># port</code>, <code># category</code>,
+            <code># logo</code>, <code># ignore</code>
+          </li>
+          <li>
+            <b>Volume extensions</b>: inline <code>content</code> (113 uses),
+            <code>is_directory</code>
+          </li>
+          <li>
+            <b>Health</b>: <code>exclude_from_hc</code> (40),
+            <code>depends_on: service_healthy</code> (163 templates)
+          </li>
+        </ul>
+      </div>
+      <div class="card">
+        <h3>How Compose runs on Podman</h3>
+        <p>
+          The agent turns each template into Quadlet units on one Podman network, so services find
+          each other by name. Health-gated start order needs Quadlet's <code>Notify=healthy</code>.
+          I believe that needs Podman 5, which I haven't verified.
+        </p>
+      </div>
+      <div class="card">
+        <h3>Where the catalog comes from</h3>
+        <p>
+          Coolify publishes all templates as one JSON file (Apache-2.0). The Directory object
+          fetches it from upstream and caches it in SQLite, so new templates show up without
+          redeploying.
+        </p>
+      </div>
+      <div class="card">
+        <span class="pill p-lock">Locked</span>
+        <h3>No opt-ins</h3>
+        <p>
+          No Podman socket, no public TCP ports, no UDP ports. The 314 templates that need none of
+          these are supported. The agent's policy file rejects the rest.
+        </p>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <div class="eyebrow">Step 6 · Config as code</div>
+    <h2>coolify.json is the only way to define resources</h2>
+    <p class="lede">
+      We reuse the <code>coolify.json</code> v1 format from Coolify's <code>next</code> branch.
+      Apps, templates, databases, env vars and backups live in the repo. The UI never edits them.
+      Secrets never go in the file.
+    </p>
+
+    <div
+      class="diagram"
+      role="img"
+      aria-label="Push flow: a git push triggers a webhook to the Worker. The Team object reads coolify.json through the GitHub App, plans it, applies safe changes automatically, holds destructive ones for approval in the UI, then queues deploys on Server objects."
+    >
+      <svg viewBox="0 0 1100 250" xmlns="http://www.w3.org/2000/svg">
+        <defs>
+          <marker
+            id="f"
+            viewBox="0 0 10 10"
+            refX="9"
+            refY="5"
+            markerWidth="7"
+            markerHeight="7"
+            orient="auto-start-reverse"
+          >
+            <path d="M0,0 L10,5 L0,10 z" class="ah" />
+          </marker>
+          <marker
+            id="fh"
+            viewBox="0 0 10 10"
+            refX="9"
+            refY="5"
+            markerWidth="7"
+            markerHeight="7"
+            orient="auto-start-reverse"
+          >
+            <path d="M0,0 L10,5 L0,10 z" class="ah-hot" />
+          </marker>
+          <marker
+            id="fo"
+            viewBox="0 0 10 10"
+            refX="9"
+            refY="5"
+            markerWidth="7"
+            markerHeight="7"
+            orient="auto-start-reverse"
+          >
+            <path d="M0,0 L10,5 L0,10 z" class="ah-ok" />
+          </marker>
+        </defs>
+        <rect x="20" y="70" width="150" height="70" rx="8" class="box" />
+        <text x="34" y="96" class="t">git push</text>
+        <text x="34" y="114" class="m">branch = environment</text>
+        <text x="34" y="129" class="m">coolify.json changed?</text>
+
+        <rect x="220" y="70" width="170" height="70" rx="8" class="key" />
+        <text x="234" y="96" class="t">Worker</text>
+        <text x="234" y="114" class="m">verify webhook</text>
+        <text x="234" y="129" class="m">installation → team</text>
+
+        <rect x="440" y="40" width="210" height="130" rx="8" class="do" />
+        <text x="454" y="64" class="t">Team DO · plan</text>
+        <text x="454" y="84" class="s">Read the file at the commit</text>
+        <text x="454" y="100" class="s">through the GitHub App API</text>
+        <text x="454" y="118" class="s">Validate against our subset</text>
+        <text x="454" y="134" class="s">Diff against stored state</text>
+        <text x="454" y="158" class="m">no clone, one fetch()</text>
+
+        <rect x="710" y="24" width="170" height="62" rx="8" class="okbox" />
+        <text x="724" y="48" class="t">Safe changes</text>
+        <text x="724" y="66" class="m">apply automatically</text>
+
+        <rect x="710" y="122" width="170" height="74" rx="8" class="hot" />
+        <text x="724" y="146" class="t">Destructive changes</text>
+        <text x="724" y="164" class="m">wait for approval</text>
+        <text x="724" y="180" class="m">in the UI, with passkey</text>
+
+        <rect x="930" y="70" width="150" height="70" rx="8" class="do" />
+        <text x="944" y="96" class="t">Server DOs</text>
+        <text x="944" y="114" class="m">queue a deploy per</text>
+        <text x="944" y="129" class="m">changed app</text>
+
+        <path d="M170 105 H220" class="wire" marker-end="url(#f)" />
+        <path d="M390 105 H440" class="wire" marker-end="url(#f)" />
+        <path d="M650 80 H680 V55 H710" class="wire-ok" marker-end="url(#fo)" />
+        <path d="M650 130 H680 V159 H710" class="wire-hot" marker-end="url(#fh)" />
+        <path d="M880 55 H905 V95 H930" class="wire-ok" marker-end="url(#fo)" />
+        <path d="M880 159 H905 V118 H930" class="wire-hot" marker-end="url(#fh)" />
+        <text x="886" y="190" class="m">after approval</text>
+
+        <text x="440" y="214" class="m">
+          Pull requests get the plan as a comment from the GitHub App.
+        </text>
+        <text x="440" y="230" class="m">
+          Rollback = git revert. A plan is applied all or nothing.
+        </text>
+      </svg>
+    </div>
+
+    <div class="tablewrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Part of coolify.json v1</th>
+            <th>We support</th>
+            <th>We reject</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>Top level</td>
+            <td>
+              <code>$schema</code>, <code>version</code>, <code>project</code>,
+              <code>resources</code>, <code>environments</code> (branch per environment),
+              <code>moved</code>
+            </td>
+            <td>
+              <code>unmanage</code>, <code>import</code>, <code>minimum_coolify_version</code>
+            </td>
+          </tr>
+          <tr>
+            <td>Resource types</td>
+            <td>
+              <code>application</code>, <code>service</code>, <code>postgresql</code>,
+              <code>redis</code>
+            </td>
+            <td>mysql, mariadb, mongodb, keydb, dragonfly, clickhouse, sqlite</td>
+          </tr>
+          <tr>
+            <td>application</td>
+            <td>
+              <code>source</code> (<code>github_app</code>, repo, branch),
+              <code>build.pack: dockerfile</code>, <code>domains</code>, <code>ports</code>,
+              <code>env</code>, <code>health_check</code>, <code>limits</code>,
+              <code>storages</code>, <code>files</code>, <code>restart</code>, <code>server</code>
+            </td>
+            <td>
+              Other build packs, <code>image</code>, <code>compose</code>,
+              <code>docker_run_options</code>, <code>labels</code>, <code>network</code>,
+              <code>basic_auth</code>, <code>ip_allowlist</code>, <code>redirect</code>,
+              <code>preview</code>, <code>scheduled_tasks</code>, <code>swarm</code>,
+              <code>additional_servers</code>, <code>maintenance</code>, <code>tags</code>,
+              <code>secret_manager</code>
+            </td>
+          </tr>
+          <tr>
+            <td>service</td>
+            <td>
+              <code>template</code> or <code>compose</code>, <code>services</code> overrides,
+              <code>env</code>, <code>server</code>
+            </td>
+            <td>
+              <code>connect_to_docker_network</code>, <code>scheduled_tasks</code>,
+              <code>storage_backups</code>, <code>tags</code>
+            </td>
+          </tr>
+          <tr>
+            <td>postgresql, redis</td>
+            <td>
+              <code>image</code>, <code>credentials</code>, <code>backups</code> (S3 storage by
+              name), <code>env</code>, <code>health_check</code>, <code>limits</code>,
+              <code>storages</code>, <code>config</code>, <code>init_scripts</code>
+            </td>
+            <td>
+              <code>public</code>, <code>ssl</code>, <code>docker_run_options</code>,
+              <code>storage_backups</code>
+            </td>
+          </tr>
+          <tr>
+            <td>Variables</td>
+            <td>
+              <code>value</code>, <code>required</code>, <code>generate</code>, <code>ref</code> to
+              <code>team.X</code>, <code>environment.X</code>, <code>resource.&lt;key&gt;.*</code>;
+              flags <code>buildtime</code>, <code>runtime</code>, <code>containers</code>
+            </td>
+            <td><code>vault.X</code>, <code>server.X</code>, <code>preview</code></td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="note">
+      An unsupported key fails the plan with an error naming it. We never ignore it silently.
+      Dropping <code>basic_auth</code> or <code>ip_allowlist</code> without saying so would expose
+      an app. Every file we accept is also a valid Coolify file, so you can move back.
+    </p>
+  </section>
+
+  <section>
+    <div class="eyebrow">Step 7 · Minimal UI</div>
+    <h2>Credentials, approvals and a status page</h2>
+    <div class="decisions">
+      <div class="card">
+        <h3>Access</h3>
+        <ul class="opts">
+          <li>Passkey sign-in</li>
+          <li>Team members and invites</li>
+          <li>API tokens</li>
+        </ul>
+      </div>
+      <div class="card">
+        <h3>GitHub App</h3>
+        <ul class="opts">
+          <li>Create through the manifest flow</li>
+          <li>Install on repos</li>
+          <li>Rotate the private key and webhook secret</li>
+        </ul>
+      </div>
+      <div class="card">
+        <h3>Servers</h3>
+        <ul class="opts">
+          <li>Add: shows a one-line install command with a one-time enrollment token</li>
+          <li>Rotate or revoke the agent token</li>
+          <li>Online state, disk, memory</li>
+        </ul>
+      </div>
+      <div class="card">
+        <h3>Integrations</h3>
+        <ul class="opts">
+          <li>Cloudflare API token for Tunnel and DNS</li>
+          <li>Named S3 storages for backups</li>
+          <li>Alert webhook URL</li>
+        </ul>
+      </div>
+      <div class="card">
+        <h3>Repo links and secrets</h3>
+        <ul class="opts">
+          <li>Link a repo, file path and default server</li>
+          <li>Set values for <code>required</code> variables</li>
+          <li>Team and environment variables, write-only</li>
+        </ul>
+      </div>
+      <div class="card flag">
+        <h3>Approvals</h3>
+        <ul class="opts">
+          <li>Review a destructive plan</li>
+          <li>Approve with a passkey check</li>
+          <li>Choose whether to delete data of removed resources</li>
+        </ul>
+      </div>
+      <div class="card">
+        <h3>Status, read-only</h3>
+        <ul class="opts">
+          <li>Apps with last deploy and health</li>
+          <li>Log of a failed deploy</li>
+          <li>Last backup per database</li>
+        </ul>
+      </div>
+    </div>
+    <p class="note">
+      There are no SSH keys left to rotate. The credentials you rotate are agent tokens, the GitHub
+      App key and webhook secret, the Cloudflare token and S3 keys.
+    </p>
+  </section>
+
+  <section>
+    <div class="eyebrow">Step 8 · Production hardening</div>
+    <h2>Builds stay on your servers, inside a box</h2>
+    <p class="lede">
+      No registry, no GitHub minutes, nothing new to pay for. The rules below stop a build or a bad
+      app from taking memory from your databases, and stop a compromised control plane from doing
+      more than deploying containers.
+    </p>
+
+    <div class="tablewrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Risk</th>
+            <th>Rule</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>A build eats database memory</td>
+            <td>
+              Builds run in their own cgroup with a memory cap set per server. They are the first
+              thing the kernel kills under pressure. The agent refuses to start a build when free
+              memory is below the cap.
+            </td>
+          </tr>
+          <tr>
+            <td>Two builds at once</td>
+            <td>The Server DO queues deploys and runs one at a time.</td>
+          </tr>
+          <tr>
+            <td>An app eats database memory</td>
+            <td>
+              Every container needs a memory limit, or the plan fails. Databases get the lowest
+              out-of-memory priority, so they are killed last.
+            </td>
+          </tr>
+          <tr>
+            <td>Disk fills up</td>
+            <td>
+              Container logs are size-capped. Old images and build cache are pruned to a set limit.
+              The previous image is kept for rollback.
+            </td>
+          </tr>
+          <tr>
+            <td>GitHub credentials on the server</td>
+            <td>
+              For each build, the agent gets a one-hour installation token for that one repo with
+              read-only contents access. It downloads the commit tarball, with no git checkout, and
+              deletes the source after the build.
+            </td>
+          </tr>
+          <tr>
+            <td>A compromised control plane</td>
+            <td>
+              A root-owned policy file, written at install, is enforced by the agent. It forbids
+              privileged containers, socket mounts, host paths, host networking and published ports,
+              and sets which image registries templates may use.
+            </td>
+          </tr>
+          <tr>
+            <td>One app reads another's data</td>
+            <td>
+              Each container gets its own user ID range (<code>--userns=auto</code>), so a breakout
+              can't read other volumes. I haven't verified this on rootless yet.
+            </td>
+          </tr>
+          <tr>
+            <td>Container defaults</td>
+            <td>
+              <code>no-new-privileges</code>; all capabilities dropped, then only the needed ones
+              added back; read-only root filesystem for your own apps where they allow it.
+            </td>
+          </tr>
+          <tr>
+            <td>Backups stolen or deleted</td>
+            <td>
+              The agent encrypts each dump with your public key before upload. The S3 key can only
+              upload, and the bucket keeps old versions. You supply the private key at restore.
+            </td>
+          </tr>
+          <tr>
+            <td>A tampered agent</td>
+            <td>
+              The agent binary is owned by root. A small root timer installs updates only if they're
+              signed with a key pinned at install. <code>deployer</code> can't replace it.
+            </td>
+          </tr>
+          <tr>
+            <td>Broad credentials</td>
+            <td>
+              Cloudflare token: Tunnel and DNS for your zones only. S3: upload only. GitHub App:
+              contents read, commit statuses, pull request comments.
+            </td>
+          </tr>
+          <tr>
+            <td>Host exposure</td>
+            <td>
+              Block all inbound traffic. Close SSH or limit it to your IP. Unattended OS updates.
+            </td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="decisions">
+      <div class="card">
+        <h3>Cut for safety and cost</h3>
+        <ul class="opts">
+          <li>The Deployment DO (deploys queue in the Server DO)</li>
+          <li>Live log streaming to the browser</li>
+          <li>Metrics history (latest values only)</li>
+          <li>Online-check timers (last-seen time instead)</li>
+        </ul>
+      </div>
+      <div class="card">
+        <h3>Constraint: app and its database on one server</h3>
+        <p>
+          With no inbound ports, your two servers can't reach each other. Connecting them needs a
+          private network, which is out of v1.
+        </p>
+      </div>
+      <div class="card">
+        <h3>Footprint on each server</h3>
+        <p>
+          The agent and cloudflared run all the time, with no container engine service. A build uses
+          memory only while it runs, up to its cap. Measure the idle footprint on your machines.
+        </p>
+      </div>
+      <div class="card">
+        <h3>Root exposure left</h3>
+        <p>
+          The install script, the signed-update timer and kernel bugs. Nothing the control plane can
+          reach runs as root.
+        </p>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <div class="eyebrow">Costs of the minimal set</div>
+    <h2>What we take on by skipping other primitives</h2>
+    <div class="decisions">
+      <div class="card">
+        <h3>We build our own job runner</h3>
+        <p>
+          Each DO gets one alarm. A small shared library keeps a jobs table and always sets the
+          alarm to the earliest due job, with retries and backoff.
+        </p>
+      </div>
+      <div class="card">
+        <h3>No SQL across teams</h3>
+        <p>
+          An admin view such as "all deploys running now" means asking each Team DO, or keeping a
+          summary in the Directory DO.
+        </p>
+      </div>
+      <div class="card">
+        <h3>The Directory DO is a single instance</h3>
+        <p>
+          Every login and token check goes through it. Keep it small, and let the Worker cache token
+          lookups in memory for a short time.
+        </p>
+      </div>
+      <div class="card">
+        <h3>Schema migrations run per object</h3>
+        <p>
+          Each DO upgrades its own SQLite when it wakes, using a stored schema version. Thousands of
+          teams means thousands of migrations, each run lazily.
+        </p>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <div class="eyebrow">Still open</div>
+    <h2>Decisions left to lock</h2>
+    <div class="decisions">
+      <div class="card">
+        <span class="pill p-defer">Can defer</span>
+        <h3>Account recovery</h3>
+        <p class="rec">
+          Login is passkeys and API tokens in the Directory DO. Still open: how you get back in if
+          you lose every passkey. Suggest one-time recovery codes shown at signup.
+        </p>
+      </div>
+    </div>
+  </section>
+</div>

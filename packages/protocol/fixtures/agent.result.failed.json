@@ -1,0 +1,14 @@
+{
+  "v": 1,
+  "type": "result",
+  "id": "cmd_02",
+  "ok": false,
+  "error": {
+    "code": "policy_denied",
+    "message": "image registry evil.example is not in allowed_registries"
+  },
+  "tail": [],
+  "data": {
+    "_tag": "none"
+  }
+}

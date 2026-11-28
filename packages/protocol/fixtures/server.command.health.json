@@ -1,0 +1,10 @@
+{
+  "v": 1,
+  "type": "command",
+  "id": "cmd_07",
+  "deadlineMs": 1795900000000,
+  "command": {
+    "_tag": "health",
+    "groupId": "api-production"
+  }
+}

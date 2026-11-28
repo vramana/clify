@@ -1,0 +1,13 @@
+{
+  "v": 1,
+  "type": "command",
+  "id": "cmd_06",
+  "deadlineMs": 1795900000000,
+  "command": {
+    "_tag": "logs",
+    "groupId": "api-production",
+    "container": "app",
+    "tail": 200,
+    "sinceSec": 3600
+  }
+}

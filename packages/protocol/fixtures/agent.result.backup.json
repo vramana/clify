@@ -1,0 +1,13 @@
+{
+  "v": 1,
+  "type": "result",
+  "id": "cmd_08",
+  "ok": true,
+  "tail": [],
+  "data": {
+    "_tag": "backup",
+    "objectKey": "clify/db-production/2026-11-28T03-00-00Z.sql.age",
+    "sizeBytes": 1048576,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  }
+}

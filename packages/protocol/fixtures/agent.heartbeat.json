@@ -1,0 +1,27 @@
+{
+  "v": 1,
+  "type": "heartbeat",
+  "ts": 1795877000000,
+  "metrics": {
+    "cpuPercent": 12.5,
+    "load1": 0.42,
+    "memTotalMb": 3900,
+    "memAvailableMb": 1400,
+    "diskTotalMb": 80000,
+    "diskFreeMb": 41000
+  },
+  "groups": [
+    {
+      "id": "api-production",
+      "revision": "rev_01",
+      "state": "running",
+      "containers": [
+        {
+          "name": "app",
+          "state": "running",
+          "health": "healthy"
+        }
+      ]
+    }
+  ]
+}

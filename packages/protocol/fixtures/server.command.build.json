@@ -1,0 +1,22 @@
+{
+  "v": 1,
+  "type": "command",
+  "id": "cmd_01",
+  "deadlineMs": 1795900000000,
+  "command": {
+    "_tag": "build",
+    "groupId": "api-production",
+    "source": {
+      "tarballUrl": "https://api.github.com/repos/acme/api/tarball/3f2c1a9",
+      "token": "ghs_example",
+      "commitSha": "3f2c1a9"
+    },
+    "dockerfile": "Dockerfile",
+    "context": ".",
+    "buildArgs": {
+      "NODE_ENV": "production"
+    },
+    "imageTag": "localhost/clify/api-production:3f2c1a9",
+    "timeoutSec": 1800
+  }
+}

@@ -1,0 +1,10 @@
+{
+  "files": [],
+  "references": [
+    { "path": "packages/protocol" },
+    { "path": "packages/config" },
+    { "path": "packages/templates" },
+    { "path": "apps/control-plane" },
+    { "path": "apps/control-plane/test" }
+  ]
+}

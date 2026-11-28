@@ -1,0 +1,24 @@
+{
+  "v": 1,
+  "type": "command",
+  "id": "cmd_08",
+  "deadlineMs": 1795900000000,
+  "command": {
+    "_tag": "backup",
+    "groupId": "db-production",
+    "container": "db",
+    "engine": "postgresql",
+    "database": "app",
+    "user": "app",
+    "destination": {
+      "endpoint": "https://s3.eu-central-1.amazonaws.com",
+      "region": "eu-central-1",
+      "bucket": "backups",
+      "accessKeyId": "AKIAEXAMPLE",
+      "secretAccessKey": "example",
+      "pathStyle": false
+    },
+    "objectKey": "clify/db-production/2026-11-28T03-00-00Z.sql.age",
+    "agePublicKey": "age1ql3z7hjy54pw3hyww5ayyfg7zqgvc7w3j2elw8zmrj2kg5sfn9aqmcac8p"
+  }
+}

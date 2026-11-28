@@ -1,0 +1,7 @@
+{
+  "v": 1,
+  "type": "event",
+  "kind": "oom_kill",
+  "groupId": "api-production",
+  "detail": "container app was killed: memory limit 512 MiB"
+}

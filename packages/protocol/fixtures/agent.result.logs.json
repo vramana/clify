@@ -1,0 +1,11 @@
+{
+  "v": 1,
+  "type": "result",
+  "id": "cmd_06",
+  "ok": true,
+  "tail": [],
+  "data": {
+    "_tag": "logs",
+    "lines": ["listening on :3000"]
+  }
+}

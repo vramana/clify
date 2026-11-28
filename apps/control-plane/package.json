@@ -1,0 +1,19 @@
+{
+  "name": "@clify/control-plane",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy"
+  },
+  "dependencies": {
+    "@clify/config": "workspace:*",
+    "@clify/protocol": "workspace:*",
+    "@clify/templates": "workspace:*",
+    "effect": "^4.1.7"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261128.1",
+    "wrangler": "^4.169.0"
+  }
+}

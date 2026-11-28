@@ -1,0 +1,57 @@
+{
+  "v": 1,
+  "type": "command",
+  "id": "cmd_03",
+  "deadlineMs": 1795900000000,
+  "command": {
+    "_tag": "deploy",
+    "group": {
+      "id": "db-production",
+      "kind": "database",
+      "revision": "rev_01",
+      "envNetwork": "env-shop-production",
+      "containers": [
+        {
+          "name": "db",
+          "image": "docker.io/library/postgres:17-alpine",
+          "env": {
+            "POSTGRES_DB": "app",
+            "POSTGRES_USER": "app"
+          },
+          "secretEnv": {
+            "POSTGRES_PASSWORD": "s3cret"
+          },
+          "files": [],
+          "mounts": [
+            {
+              "volume": "db-production-data",
+              "target": "/var/lib/postgresql/data",
+              "readOnly": false
+            }
+          ],
+          "ports": [],
+          "aliases": ["db"],
+          "healthcheck": {
+            "test": ["CMD", "pg_isready", "-U", "app"],
+            "intervalSec": 5,
+            "timeoutSec": 5,
+            "retries": 10,
+            "startPeriodSec": 10
+          },
+          "dependsOn": [],
+          "memoryMaxMb": 1024,
+          "oomPriority": "database",
+          "capAdd": [],
+          "readOnlyRootfs": false,
+          "restart": "always",
+          "excludeFromHealth": false
+        }
+      ],
+      "volumes": [
+        {
+          "name": "db-production-data"
+        }
+      ]
+    }
+  }
+}

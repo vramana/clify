@@ -1,0 +1,12 @@
+{
+  "v": 1,
+  "type": "result",
+  "id": "cmd_01",
+  "ok": true,
+  "tail": ["STEP 9/9: CMD node server.js", "COMMIT localhost/clify/api-production:3f2c1a9"],
+  "data": {
+    "_tag": "build",
+    "image": "localhost/clify/api-production:3f2c1a9",
+    "imageId": "sha256:abc123"
+  }
+}

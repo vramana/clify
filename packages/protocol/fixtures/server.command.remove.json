@@ -1,0 +1,11 @@
+{
+  "v": 1,
+  "type": "command",
+  "id": "cmd_05",
+  "deadlineMs": 1795900000000,
+  "command": {
+    "_tag": "remove",
+    "groupId": "api-production",
+    "deleteVolumes": true
+  }
+}

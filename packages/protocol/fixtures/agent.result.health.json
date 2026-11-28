@@ -1,0 +1,22 @@
+{
+  "v": 1,
+  "type": "result",
+  "id": "cmd_07",
+  "ok": true,
+  "tail": [],
+  "data": {
+    "_tag": "health",
+    "group": {
+      "id": "api-production",
+      "revision": "rev_01",
+      "state": "degraded",
+      "containers": [
+        {
+          "name": "app",
+          "state": "running",
+          "health": "unhealthy"
+        }
+      ]
+    }
+  }
+}

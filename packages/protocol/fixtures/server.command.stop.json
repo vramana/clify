@@ -1,0 +1,10 @@
+{
+  "v": 1,
+  "type": "command",
+  "id": "cmd_04",
+  "deadlineMs": 1795900000000,
+  "command": {
+    "_tag": "stop",
+    "groupId": "api-production"
+  }
+}

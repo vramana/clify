@@ -1,0 +1,70 @@
+{
+  "v": 1,
+  "type": "command",
+  "id": "cmd_02",
+  "deadlineMs": 1795900000000,
+  "command": {
+    "_tag": "deploy",
+    "group": {
+      "id": "api-production",
+      "kind": "app",
+      "revision": "rev_01",
+      "envNetwork": "env-shop-production",
+      "containers": [
+        {
+          "name": "app",
+          "image": "localhost/clify/api-production:3f2c1a9",
+          "env": {
+            "NODE_ENV": "production",
+            "PORT": "3000"
+          },
+          "secretEnv": {
+            "DATABASE_URL": "postgres://app:s3cret@db:5432/app"
+          },
+          "files": [
+            {
+              "target": "/etc/app/config.json",
+              "contentBase64": "eyJhIjoxfQ==",
+              "isDirectory": false,
+              "mode": 420
+            }
+          ],
+          "mounts": [
+            {
+              "volume": "api-production-uploads",
+              "target": "/data",
+              "readOnly": false
+            }
+          ],
+          "ports": [
+            {
+              "containerPort": 3000,
+              "hostPort": 20001
+            }
+          ],
+          "aliases": ["api"],
+          "healthcheck": {
+            "test": ["CMD-SHELL", "wget -q --spider http://127.0.0.1:3000/health"],
+            "intervalSec": 10,
+            "timeoutSec": 5,
+            "retries": 3,
+            "startPeriodSec": 20
+          },
+          "dependsOn": [],
+          "memoryMaxMb": 512,
+          "cpus": 1.5,
+          "oomPriority": "app",
+          "capAdd": [],
+          "readOnlyRootfs": true,
+          "restart": "always",
+          "excludeFromHealth": false
+        }
+      ],
+      "volumes": [
+        {
+          "name": "api-production-uploads"
+        }
+      ]
+    }
+  }
+}
