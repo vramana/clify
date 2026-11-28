@@ -80,6 +80,48 @@ export interface DirectoryRpc {
   /** Hostnames are unique across all teams. Returns the ones already taken by another team. */
   claimDomains(teamId: TeamId, hostnames: ReadonlyArray<string>): Promise<{ conflicts: string[] }>;
   releaseDomains(teamId: TeamId, hostnames: ReadonlyArray<string>): Promise<void>;
+
+  // UI and API (callers have already checked the principal's role) -----------
+  listMembers(
+    teamId: TeamId,
+  ): Promise<ReadonlyArray<{ userId: UserId; name: string; role: Role; createdAt: number }>>;
+  /** One-time invite link, valid 7 days. Redeemed by registering a passkey at /invite/<token>. */
+  createInvite(teamId: TeamId, role: Role): Promise<{ url: string; expiresAt: number }>;
+  removeMember(teamId: TeamId, userId: UserId): Promise<void>;
+
+  listApiTokens(teamId: TeamId): Promise<
+    ReadonlyArray<{
+      id: string;
+      name: string;
+      scopes: ReadonlyArray<Scope>;
+      createdAt: number;
+      lastUsedAt?: number;
+      expiresAt?: number;
+    }>
+  >;
+  /** The token value is returned once and never stored. */
+  createApiToken(input: {
+    teamId: TeamId;
+    name: string;
+    scopes: ReadonlyArray<Scope>;
+    expiresInDays: number | null;
+  }): Promise<{ id: string; token: string }>;
+  revokeApiToken(teamId: TeamId, tokenId: string): Promise<void>;
+
+  githubAppStatus(): Promise<{
+    configured: boolean;
+    slug?: string;
+    appId?: number;
+    /** https://github.com/apps/<slug>/installations/new */
+    installUrl?: string;
+  }>;
+  listInstallations(
+    teamId: TeamId,
+  ): Promise<ReadonlyArray<{ installationId: number; account: string }>>;
+  /** Replace the private key after generating a new one on GitHub. */
+  setGithubPrivateKey(privateKeyPem: string): Promise<void>;
+  /** Generates a new webhook secret and updates the App's hook config on GitHub. */
+  rotateGithubWebhookSecret(): Promise<void>;
 }
 
 // ---------------------------------------------------------------------------
