@@ -29,7 +29,7 @@ import {
   Team,
   TeamUnavailable,
 } from "./services.ts";
-import { MIGRATIONS } from "./store.ts";
+import { MIGRATIONS } from "./schema.ts";
 
 const deliver = (team: TeamRpc, serverId: ServerId, item: Outgoing): Promise<void> => {
   switch (item.kind) {

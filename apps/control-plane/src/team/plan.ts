@@ -10,10 +10,11 @@ import { Effect } from "effect";
 import type { ChangeSummary, Link, PullRequestEvent, PushEvent, UserId } from "../contracts.ts";
 import { Github, normalizeRepository } from "../lib/github.ts";
 import { applyRevision, commitStatus, deployKeys } from "./apply.ts";
-import { KV, jsonOr, type TeamEffect } from "./common.ts";
 import { templateEntry } from "./catalog.ts";
+import { attempt, type TeamEffect } from "./common.ts";
+import type { RevisionEvent, RevisionRecord } from "./db/index.ts";
+import { type RevisionDraft, refusal } from "./db/revisions.ts";
 import { ConfigLib, Runtime, TeamContext, TemplatesLib, teamError } from "./services.ts";
-import type { RevisionRecord } from "./store.ts";
 import { variableContext } from "./variables.ts";
 
 const DEFAULT_BRANCH_TTL_MS = 24 * 60 * 60 * 1000;
@@ -27,18 +28,17 @@ const githubError = (e: { message: string }) => teamError(e.message);
 
 export const defaultBranch = (link: Link) =>
   Effect.gen(function* () {
-    const { store } = yield* TeamContext;
+    const { db } = yield* TeamContext;
     const runtime = yield* Runtime;
     const github = yield* Github;
-    const cached = jsonOr<{ branch: string; at: number } | null>(
-      store.get(KV.defaultBranch(link.repository)),
-      null,
-    );
+    const cached = db.settings.read().defaultBranches.get(link.repository);
     if (cached && runtime.now() - cached.at < DEFAULT_BRANCH_TTL_MS) return cached.branch;
     const branch = yield* github
       .defaultBranch(link.installationId, link.repository)
       .pipe(Effect.mapError(githubError));
-    store.set(KV.defaultBranch(link.repository), JSON.stringify({ branch, at: runtime.now() }));
+    db.settings.update({
+      defaultBranch: { repository: link.repository, branch, at: runtime.now() },
+    });
     return branch;
   });
 
@@ -101,7 +101,7 @@ export const computeMissing = (
   persist = true,
 ) =>
   Effect.gen(function* () {
-    const { store } = yield* TeamContext;
+    const { db } = yield* TeamContext;
     const config = yield* ConfigLib;
     const deploying = new Set(deployKeys(revision));
     const out: string[] = [];
@@ -121,78 +121,42 @@ export const computeMissing = (
           if (!set && !missing.includes(name)) missing.push(name);
         }
       }
-      if (persist) store.setMissing(linkId, revision.resolved.name, key, missing);
+      if (persist) {
+        db.resources.update(
+          { linkId, environment: revision.resolved.name, resourceKey: key },
+          { missing },
+        );
+      }
       if (deploying.has(key)) out.push(...missing.map((m) => `${key}.${m}`));
     }
     return out;
   });
 
-const missingMessage = (missing: ReadonlyArray<string>) =>
-  `Missing required variables: ${missing.join(", ")}. Set them in the variables page; the plan applies once they are set.`;
+/** Applies the event to the revision, failing with a TeamError when it is not valid now. */
+const transition = (id: string, event: RevisionEvent) =>
+  Effect.flatMap(TeamContext, ({ db }) => attempt(() => db.revisions.transition(id, event)));
 
-/** Creates the revision, supersedes older waiting ones, and applies it unless it must wait. */
-const createRevision = (input: {
-  link: Link;
-  resolved: ResolvedEnvironment;
-  repository: string;
-  branch: string;
-  commitSha: string;
-  changes: ChangeSummary[];
-  destructive: boolean;
-  rebuild: string[];
-}): TeamEffect<RevisionRecord> =>
+/** Opens the revision (superseding older waiting ones) and applies it unless it must wait. */
+const createRevision = (draft: Omit<RevisionDraft, "missing">): TeamEffect<RevisionRecord> =>
   Effect.gen(function* () {
-    const { store } = yield* TeamContext;
-    const runtime = yield* Runtime;
-    const now = runtime.now();
-    const draft = {
-      resolved: input.resolved,
-      changes: input.changes,
-      rebuild: input.rebuild,
-    };
-    const missing = yield* computeMissing(input.link.id, draft);
-    const revision = store.transaction(() => {
-      const rev = store.insertRevision({
-        id: runtime.randomId("rev"),
-        linkId: input.link.id,
-        environment: input.resolved.name,
-        repository: input.repository,
-        branch: input.branch,
-        commitSha: input.commitSha,
-        status: "planning",
-        changes: input.changes,
-        destructive: input.destructive,
-        resolved: input.resolved,
-        rebuild: input.rebuild,
-        missing,
-        deleteData: false,
-        createdAt: now,
-      });
-      store.supersede(input.link.id, input.resolved.name, rev.id, now);
-      return rev;
-    });
+    const { db } = yield* TeamContext;
+    const missing = yield* computeMissing(draft.linkId, draft);
+    const revision = db.revisions.open({ ...draft, missing });
     if (missing.length > 0) {
-      store.updateRevision(
-        revision.id,
-        { status: "awaiting_approval", error: missingMessage(missing) },
-        now,
-      );
       yield* commitStatus(revision, "pending", `Waiting for variables: ${missing.join(", ")}`);
-    } else if (input.destructive) {
-      store.updateRevision(revision.id, { status: "awaiting_approval" }, now);
+    } else if (revision.status === "awaiting_approval") {
       yield* commitStatus(revision, "pending", "Destructive changes are waiting for approval");
     } else {
       yield* commitStatus(revision, "pending", "Applying");
       yield* applyRevision(revision.id);
     }
-    return store.revision(revision.id) ?? revision;
+    return db.revisions.get(revision.id) ?? revision;
   });
 
 /** Plans one link at a commit of `branch`. Returns null when no environment tracks the branch. */
 const planLink = (link: Link, branch: string, commitSha: string) =>
   Effect.gen(function* () {
-    const { store } = yield* TeamContext;
-    const runtime = yield* Runtime;
+    const { db } = yield* TeamContext;
     const github = yield* Github;
     const config = yield* ConfigLib;
     const text = yield* github
@@ -202,23 +166,10 @@ const planLink = (link: Link, branch: string, commitSha: string) =>
     const parsed = yield* Effect.result(config.parseConfig(text));
     if (parsed._tag === "Failure") {
       const message = `${link.path}: ${configMessage(parsed.failure)}`;
-      const revision = store.insertRevision({
-        id: runtime.randomId("rev"),
-        linkId: link.id,
-        environment: branch,
-        repository: link.repository,
-        branch,
-        commitSha,
-        status: "failed",
-        changes: [],
-        destructive: false,
-        resolved: { name: branch, branch, resources: {}, moved: [] },
-        rebuild: [],
-        missing: [],
-        error: message,
-        deleteData: false,
-        createdAt: runtime.now(),
-      });
+      const revision = db.revisions.openFailed(
+        { linkId: link.id, repository: link.repository, branch, commitSha },
+        message,
+      );
       yield* commitStatus(revision, "failure", message);
       return null;
     }
@@ -227,7 +178,9 @@ const planLink = (link: Link, branch: string, commitSha: string) =>
       .resolveEnvironment(parsed.success, branch, base)
       .pipe(Effect.mapError((e) => teamError(`${link.path}: ${configMessage(e)}`)));
     if (resolved === null) return null;
-    const applied = store.applied(link.id, resolved.name).map((r) => r.resource);
+    const applied = db.journal
+      .applied({ linkId: link.id, environment: resolved.name })
+      .map((r) => r.resource);
     const plan = config.planEnvironment(applied, resolved);
     const changes = summarize(plan.changes);
     const changed = new Set(changes.map((c) => c.resourceKey));
@@ -235,7 +188,7 @@ const planLink = (link: Link, branch: string, commitSha: string) =>
       (k) => !changed.has(k),
     );
     return yield* createRevision({
-      link,
+      linkId: link.id,
       resolved,
       repository: link.repository,
       branch,
@@ -248,11 +201,11 @@ const planLink = (link: Link, branch: string, commitSha: string) =>
 
 export const onPush = (event: PushEvent): TeamEffect<void> =>
   Effect.gen(function* () {
-    const { store } = yield* TeamContext;
+    const { db } = yield* TeamContext;
     if (event.deleted) return;
     const repository = normalizeRepository(event.repository);
     const handled = new Set<string>();
-    for (const link of store.linksForRepository(repository)) {
+    for (const link of db.links.forRepository(repository)) {
       if (link.installationId !== event.installationId) continue;
       const revision = yield* planLink(link, event.branch, event.after);
       if (revision) handled.add(`${link.id}\u0000${revision.environment}`);
@@ -261,11 +214,11 @@ export const onPush = (event: PushEvent): TeamEffect<void> =>
     // Applications elsewhere whose source is this repository and branch are rebuilt from
     // their applied spec, even when no environment of their own repository tracks the push.
     const groups = new Map<string, { linkId: string; environment: string; keys: string[] }>();
-    for (const record of store.applied()) {
+    for (const record of db.journal.applied()) {
       if (record.resource.type !== "application") continue;
       const id = `${record.linkId}\u0000${record.environment}`;
       if (handled.has(id)) continue;
-      const link = store.link(record.linkId);
+      const link = db.links.get(record.linkId);
       const app = record.resource.spec as ApplicationResource;
       if (!link || link.installationId !== event.installationId) continue;
       if (normalizeRepository(app.source.repository ?? link.repository) !== repository) continue;
@@ -279,8 +232,7 @@ export const onPush = (event: PushEvent): TeamEffect<void> =>
       groups.set(id, group);
     }
     for (const group of groups.values()) {
-      const link = store.link(group.linkId) as Link;
-      const records = store.applied(group.linkId, group.environment);
+      const records = db.journal.applied({ linkId: group.linkId, environment: group.environment });
       const resolved: ResolvedEnvironment = {
         name: group.environment,
         branch: records[0]?.branch ?? event.branch,
@@ -288,7 +240,7 @@ export const onPush = (event: PushEvent): TeamEffect<void> =>
         moved: [],
       };
       yield* createRevision({
-        link,
+        linkId: group.linkId,
         resolved,
         repository,
         branch: event.branch,
@@ -302,10 +254,10 @@ export const onPush = (event: PushEvent): TeamEffect<void> =>
 
 export const replan = (linkId: string): TeamEffect<void> =>
   Effect.gen(function* () {
-    const { store } = yield* TeamContext;
+    const { db } = yield* TeamContext;
     const github = yield* Github;
     const config = yield* ConfigLib;
-    const link = store.link(linkId);
+    const link = db.links.get(linkId);
     if (!link) return yield* teamError("unknown link");
     const base = yield* defaultBranch(link);
     const head = yield* github
@@ -394,11 +346,11 @@ export const planComment = (input: {
 
 export const onPullRequest = (event: PullRequestEvent): TeamEffect<void> =>
   Effect.gen(function* () {
-    const { store } = yield* TeamContext;
+    const { db } = yield* TeamContext;
     const github = yield* Github;
     const config = yield* ConfigLib;
     const repository = normalizeRepository(event.repository);
-    for (const link of store.linksForRepository(repository)) {
+    for (const link of db.links.forRepository(repository)) {
       if (link.installationId !== event.installationId) continue;
       const text = yield* github
         .fileAt(link.installationId, link.repository, link.path, event.headSha)
@@ -412,7 +364,9 @@ export const onPullRequest = (event: PullRequestEvent): TeamEffect<void> =>
         if (resolved === null) {
           return planComment({ ...base, environment: null, changes: [], missing: [] });
         }
-        const applied = store.applied(link.id, resolved.name).map((r) => r.resource);
+        const applied = db.journal
+          .applied({ linkId: link.id, environment: resolved.name })
+          .map((r) => r.resource);
         const plan = config.planEnvironment(applied, resolved);
         const changes = summarize(plan.changes);
         const missing = yield* computeMissing(
@@ -456,56 +410,37 @@ export const onPullRequest = (event: PullRequestEvent): TeamEffect<void> =>
 
 export const approve = (revisionId: string, by: UserId, deleteData: boolean): TeamEffect<void> =>
   Effect.gen(function* () {
-    const { store } = yield* TeamContext;
-    const runtime = yield* Runtime;
-    const revision = store.revision(revisionId);
+    const { db } = yield* TeamContext;
+    const revision = db.revisions.get(revisionId);
     if (!revision) return yield* teamError("unknown revision");
-    if (revision.status !== "awaiting_approval") {
-      return yield* teamError(`revision is ${revision.status}, not awaiting approval`);
-    }
-    const latest = store.latestRevision(revision.linkId, revision.environment);
-    if (latest?.id !== revision.id) {
-      store.updateRevision(revision.id, { status: "superseded" }, runtime.now());
+    const approval = { _tag: "approve", by, deleteData } as const;
+    // Status first: computing missing variables records them for the status page.
+    const refused = refusal({ ...revision, missing: [] }, approval);
+    if (refused !== undefined) return yield* teamError(refused);
+    if (db.revisions.latest(revision.linkId, revision.environment)?.id !== revision.id) {
+      yield* transition(revision.id, { _tag: "supersede" });
       return yield* teamError("a newer revision exists for this environment; approve that one");
     }
     const missing = yield* computeMissing(revision.linkId, revision);
-    if (missing.length > 0) {
-      store.updateRevision(revision.id, { missing, error: missingMessage(missing) }, runtime.now());
-      return yield* teamError(missingMessage(missing));
-    }
-    store.updateRevision(
-      revision.id,
-      { missing: [], error: null, deleteData, decidedBy: by },
-      runtime.now(),
-    );
-    yield* applyRevision(revision.id);
+    const held = yield* transition(revision.id, { _tag: "hold", missing });
+    if (held.error !== undefined) return yield* teamError(held.error);
+    yield* applyRevision(revision.id, approval);
   });
 
 export const reject = (revisionId: string, by: UserId): TeamEffect<void> =>
   Effect.gen(function* () {
-    const { store } = yield* TeamContext;
-    const runtime = yield* Runtime;
-    const revision = store.revision(revisionId);
-    if (!revision) return yield* teamError("unknown revision");
-    if (revision.status !== "awaiting_approval") {
-      return yield* teamError(`revision is ${revision.status}, not awaiting approval`);
-    }
-    store.updateRevision(revision.id, { status: "rejected", decidedBy: by }, runtime.now());
+    const revision = yield* transition(revisionId, { _tag: "reject", by });
     yield* commitStatus(revision, "failure", "Rejected");
   });
 
 /** After a variable changes: release revisions that were only waiting for variables. */
 export const recheckHeld: TeamEffect<void> = Effect.gen(function* () {
-  const { store } = yield* TeamContext;
-  const runtime = yield* Runtime;
-  for (const revision of store.revisionsWithStatus("awaiting_approval")) {
+  const { db } = yield* TeamContext;
+  for (const revision of db.revisions.withStatus("awaiting_approval")) {
     if (revision.missing.length === 0) continue;
     const missing = yield* computeMissing(revision.linkId, revision);
-    if (missing.length > 0) {
-      store.updateRevision(revision.id, { missing, error: missingMessage(missing) }, runtime.now());
-      continue;
-    }
-    store.updateRevision(revision.id, { missing: [], error: null }, runtime.now());
+    yield* transition(revision.id, { _tag: "hold", missing });
+    if (missing.length > 0) continue;
     if (!revision.destructive) yield* applyRevision(revision.id);
     else yield* commitStatus(revision, "pending", "Destructive changes are waiting for approval");
   }

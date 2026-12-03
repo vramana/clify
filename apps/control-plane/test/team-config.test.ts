@@ -31,7 +31,7 @@ describe("TeamDO with the real config package", () => {
     const base = await makeHarness();
     // Same fakes, real config.
     const run = runner({
-      context: { store: base.store, box: await secretBox(MASTER_KEY), setAlarm: async () => {} },
+      context: { db: base.db, box: await secretBox(MASTER_KEY), setAlarm: async () => {} },
       runtime: {
         now: () => base.clock.now,
         randomId: (p) => `${p}_${crypto.randomUUID().replaceAll("-", "").slice(0, 20)}`,
@@ -51,8 +51,8 @@ describe("TeamDO with the real config package", () => {
     await run(
       settings.setCloudflare({ apiToken: "tok", accountId: "0123456789abcdef0123456789abcdef" }),
     );
-    base.store.insertServer("srv_a", "web-1", "tun-a", 0);
-    base.store.insertLink({
+    base.db.servers.add({ id: "srv_a", name: "web-1", tunnelId: "tun-a", createdAt: 0 });
+    base.db.links.add({
       id: "lnk_cccccccc000000000000",
       repository: "acme/api",
       installationId: 7,
@@ -75,7 +75,7 @@ describe("TeamDO with the real config package", () => {
     };
 
     await pushAt("1".repeat(40), file("256m"));
-    const rev = base.store.revisions(1)[0]!;
+    const rev = base.db.revisions.list(1)[0]!;
     expect(rev.error).toBeUndefined();
     expect(rev.status).toBe("applying");
     const queue = base.server("srv_a").queue;
@@ -91,15 +91,15 @@ describe("TeamDO with the real config package", () => {
     expect(container.secretEnv.DATABASE_URL).toContain("password32value");
     expect(container.memoryMaxMb).toBe(256);
     await run(team.onCommandFinished("srv_a", report(appDeploy, true)));
-    expect(base.store.revisions(1)[0]!.status).toBe("applied");
+    expect(base.db.revisions.list(1)[0]!.status).toBe("applied");
 
     await pushAt("2".repeat(40), file("256m"));
-    const second = base.store.revisions(1)[0]!;
+    const second = base.db.revisions.list(1)[0]!;
     expect(second.changes).toEqual([]);
     expect(second.rebuild).toEqual(["api"]);
 
     await pushAt("3".repeat(40), file("512m"));
-    const third = base.store.revisions(1)[0]!;
+    const third = base.db.revisions.list(1)[0]!;
     expect(third.changes.map((c) => [c.resourceKey, c.action])).toEqual([["api", "update"]]);
   });
 });

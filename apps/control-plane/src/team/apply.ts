@@ -16,10 +16,11 @@ import { Effect } from "effect";
 import type { CommandReport, Link, PortAssignment, ServerId } from "../contracts.ts";
 import type { IngressRoute } from "../lib/cloudflare.ts";
 import { Github, normalizeRepository, tarballUrl } from "../lib/github.ts";
-import { syncBackups, rescheduleAlarm } from "./backups.ts";
+import { rescheduleAlarm } from "./backups.ts";
 import { templateEntry } from "./catalog.ts";
 import {
   alert,
+  attempt,
   cloudflareCall,
   cloudflareCredentials,
   decrypt,
@@ -39,7 +40,9 @@ import {
   rpc,
   teamError,
 } from "./services.ts";
-import type { AppliedRecord, DomainRecord, OpRecord, RevisionRecord } from "./store.ts";
+import type { AppliedRecord, DomainRecord, RevisionRecord } from "./db/index.ts";
+import type { Cancel, StagedOp } from "./db/journal.ts";
+import type { RevisionEvent } from "./db/revisions.ts";
 import {
   type Connection,
   connectionPurpose,
@@ -109,10 +112,10 @@ export const commitStatus = (
   description: string,
 ) =>
   Effect.gen(function* () {
-    const { store } = yield* TeamContext;
+    const { db } = yield* TeamContext;
     const runtime = yield* Runtime;
     const github = yield* Github;
-    const link = store.link(revision.linkId);
+    const link = db.links.get(revision.linkId);
     if (!link || revision.commitSha === "") return;
     yield* github.setCommitStatus(link.installationId, revision.repository, revision.commitSha, {
       state,
@@ -161,13 +164,13 @@ const sameRoutes = (a: ReadonlyArray<IngressRoute>, b: ReadonlyArray<IngressRout
 
 const rollback = (claimed: Claimed) =>
   Effect.gen(function* () {
-    const { store } = yield* TeamContext;
+    const { db } = yield* TeamContext;
     const directory = yield* Directory;
     const servers = yield* Servers;
     const creds = yield* cloudflareCredentials.pipe(Effect.orElseSucceed(() => null));
     if (creds) {
       for (const [serverId, routes] of claimed.ingress) {
-        const tunnelId = store.server(serverId)?.tunnelId;
+        const tunnelId = db.servers.get(serverId)?.tunnelId;
         if (!tunnelId) continue;
         yield* cloudflareCall((cf) => cf.putIngress(creds, tunnelId, routes)).pipe(Effect.ignore);
       }
@@ -177,7 +180,7 @@ const rollback = (claimed: Claimed) =>
     }
     if (claimed.hostnames.length > 0) {
       yield* rpc("release domains", () =>
-        directory.releaseDomains(store.get("team_id") ?? "", claimed.hostnames),
+        directory.releaseDomains(db.settings.read().teamId, claimed.hostnames),
       ).pipe(Effect.ignore);
     }
     for (const { serverId, groupId } of claimed.newGroups) {
@@ -190,27 +193,29 @@ const rollback = (claimed: Claimed) =>
 /** A renamed resource keeps its generated values (a database password must match its volume). */
 const copyGenerated = (linkId: string, environment: string, from: string, to: string) =>
   Effect.gen(function* () {
-    const { store } = yield* TeamContext;
-    const existing = store.generated(linkId, environment, to);
-    const values = yield* loadGenerated(linkId, environment, from);
-    for (const [name, value] of Object.entries(values)) {
-      if (existing[name] !== undefined) continue;
-      const sealed = yield* encrypt(value, ...generatedPurpose(linkId, environment, to, name));
-      store.putGenerated(linkId, environment, to, name, sealed);
+    const { db } = yield* TeamContext;
+    const generated: Record<string, string> = {};
+    for (const [name, value] of Object.entries(yield* loadGenerated(linkId, environment, from))) {
+      generated[name] = yield* encrypt(value, ...generatedPurpose(linkId, environment, to, name));
     }
     const connection = yield* loadConnection(linkId, environment, from);
-    if (connection && !store.connection(linkId, environment, to)) {
-      const internalUrl = yield* encrypt(
-        connection.internalUrl,
-        ...connectionPurpose(linkId, environment, to),
-      );
-      store.putConnection(linkId, environment, to, { ...connection, internalUrl });
-    }
+    const internalUrl = connection
+      ? yield* encrypt(connection.internalUrl, ...connectionPurpose(linkId, environment, to))
+      : undefined;
+    db.journal.inherit(
+      { linkId, environment, resourceKey: to },
+      {
+        generated,
+        ...(connection && internalUrl !== undefined
+          ? { connection: { ...connection, internalUrl } }
+          : {}),
+      },
+    );
   });
 
 const prepare = (revision: RevisionRecord, link: Link, claimed: Claimed) =>
   Effect.gen(function* () {
-    const { store } = yield* TeamContext;
+    const { db } = yield* TeamContext;
     const runtime = yield* Runtime;
     const config = yield* ConfigLib;
     const templates = yield* TemplatesLib;
@@ -219,9 +224,11 @@ const prepare = (revision: RevisionRecord, link: Link, claimed: Claimed) =>
     const servers = yield* Servers;
     const env = revision.resolved;
     const environment = env.name;
-    const teamId = store.get("team_id") ?? "";
-    const knownServers = new Map(store.servers().map((s) => [s.id, s]));
-    const applied = new Map(store.applied(link.id, environment).map((r) => [r.resource.key, r]));
+    const { teamId } = db.settings.read();
+    const knownServers = new Map(db.servers.list().map((s) => [s.id, s]));
+    const applied = new Map(
+      db.journal.applied({ linkId: link.id, environment }).map((r) => [r.resource.key, r]),
+    );
 
     // Renames keep the group (and with it the volumes) of the old key.
     const renamedFrom = new Map<string, string>();
@@ -237,7 +244,7 @@ const prepare = (revision: RevisionRecord, link: Link, claimed: Claimed) =>
     const serverOf = (key: string, resource: Resource) =>
       Effect.gen(function* () {
         if (resource.server === undefined) return link.defaultServerId;
-        const server = store.serverByName(resource.server);
+        const server = db.servers.byName(resource.server);
         if (!server) {
           return yield* teamError(`resource ${key}: no server named "${resource.server}"`);
         }
@@ -278,7 +285,7 @@ const prepare = (revision: RevisionRecord, link: Link, claimed: Claimed) =>
       const previous = applied.get(renamedFrom.get(key) ?? key);
       const groupId = previous?.groupId ?? groupIdFor(key, environment);
       const serverId = serverFor.get(key) as ServerId;
-      const clash = store
+      const clash = db.journal
         .applied()
         .find(
           (r) =>
@@ -624,7 +631,7 @@ const prepare = (revision: RevisionRecord, link: Link, claimed: Claimed) =>
     }
 
     // Domains --------------------------------------------------------------
-    const current = store.domains();
+    const current = db.journal.domains();
     const touched = new Set([...toPersist.domains.keys(), ...removals.map((r) => r.resource.key)]);
     for (const from of renamedFrom.values()) touched.add(from);
     const owned = (d: DomainRecord) =>
@@ -705,17 +712,20 @@ const prepare = (revision: RevisionRecord, link: Link, claimed: Claimed) =>
   });
 
 /** Applies a revision that passed planning (and approval, if it needed one). */
-export const applyRevision = (revisionId: string): TeamEffect<void> =>
+export const applyRevision = (
+  revisionId: string,
+  start: Extract<RevisionEvent, { _tag: "apply" | "approve" }> = { _tag: "apply" },
+): TeamEffect<void> =>
   Effect.gen(function* () {
-    const { store } = yield* TeamContext;
+    const { db } = yield* TeamContext;
     const runtime = yield* Runtime;
     const servers = yield* Servers;
     const directory = yield* Directory;
-    const revision = store.revision(revisionId);
-    if (!revision) return yield* teamError("unknown revision");
-    const link = store.link(revision.linkId);
+    const found = db.revisions.get(revisionId);
+    if (!found) return yield* teamError("unknown revision");
+    const link = db.links.get(found.linkId);
     if (!link) return yield* teamError("the revision's repository link no longer exists");
-    store.updateRevision(revision.id, { status: "applying", error: null }, runtime.now());
+    const revision = yield* attempt(() => db.revisions.transition(revisionId, start));
 
     const claimed: Claimed = { hostnames: [], dnsCreated: [], ingress: new Map(), newGroups: [] };
     const prepared = yield* Effect.result(prepare(revision, link, claimed));
@@ -726,38 +736,36 @@ export const applyRevision = (revisionId: string): TeamEffect<void> =>
     const { commands, toPersist, dropped, removals, renamedFrom } = prepared.success;
 
     // Persist before enqueueing so that reports find their op rows.
-    const ops: Array<OpRecord & { planned: PlannedCommand }> = [];
+    const ops: Array<StagedOp & { planned: PlannedCommand }> = [];
     for (const planned of commands) {
       const id = runtime.randomId("op");
       const next = planned.next ? yield* encrypt(JSON.stringify(planned.next), "op", id) : null;
       ops.push({
         id,
-        revisionId: revision.id,
         resourceKey: planned.resourceKey,
         serverId: planned.serverId,
         tag: planned.command._tag,
         groupId: planned.groupId,
-        commandId: null,
-        state: "pending",
         next,
         commitSha: planned.commitSha,
         planned,
       });
     }
-    const sealedGenerated: Array<{ key: string; name: string; value: string }> = [];
+    const generated: Array<{ resourceKey: string; name: string; sealed: string }> = [];
     for (const g of toPersist.generated) {
-      sealedGenerated.push({
-        ...g,
-        value: yield* encrypt(
+      generated.push({
+        resourceKey: g.key,
+        name: g.name,
+        sealed: yield* encrypt(
           g.value,
           ...generatedPurpose(link.id, revision.environment, g.key, g.name),
         ),
       });
     }
-    const sealedConnections: Array<{ key: string; connection: Connection }> = [];
+    const connections: Array<{ resourceKey: string; connection: Connection }> = [];
     for (const c of toPersist.connections) {
-      sealedConnections.push({
-        key: c.key,
+      connections.push({
+        resourceKey: c.key,
         connection: {
           ...c.connection,
           internalUrl: yield* encrypt(
@@ -767,33 +775,19 @@ export const applyRevision = (revisionId: string): TeamEffect<void> =>
         },
       });
     }
-    const now = runtime.now();
-    store.transaction(() => {
-      for (const g of sealedGenerated) {
-        store.putGenerated(link.id, revision.environment, g.key, g.name, g.value);
-      }
-      for (const c of sealedConnections) {
-        store.putConnection(link.id, revision.environment, c.key, c.connection);
-      }
-      for (const d of dropped) store.deleteDomain(d.hostname, d.path);
-      for (const [, rows] of toPersist.domains) {
-        for (const row of rows) store.putDomain(row);
-      }
-      for (const [key, rec] of toPersist.records)
-        store.putPendingApplied(revision.id, key, "deploy", rec);
-      for (const r of removals)
-        store.putPendingApplied(revision.id, r.resource.key, "remove", null);
-      for (const from of renamedFrom.values())
-        store.putPendingApplied(revision.id, from, "forget", null);
-      for (const op of ops) {
-        const { planned: _planned, ...row } = op;
-        store.insertOp(row, now);
-      }
+    db.journal.stage(revision, {
+      generated,
+      connections,
+      domains: { drop: dropped, put: [...toPersist.domains.values()].flat() },
+      deploy: [...toPersist.records.values()],
+      remove: removals.map((r) => r.resource.key),
+      forget: [...renamedFrom.values()],
+      ops: ops.map(({ planned: _planned, ...op }) => op),
     });
 
     for (const op of ops) {
       // A failure report for an earlier command may have cancelled the rest.
-      if (store.ops(revision.id).find((o) => o.id === op.id)?.state !== "pending") continue;
+      if (!db.journal.isPending(op.id)) continue;
       const enqueued = yield* Effect.result(
         rpc(`enqueue ${op.tag} for ${op.resourceKey}`, () =>
           servers.get(op.serverId).enqueue({
@@ -805,15 +799,9 @@ export const applyRevision = (revisionId: string): TeamEffect<void> =>
         ),
       );
       if (enqueued._tag === "Failure") {
-        store.setOp(op.id, { state: "failed" });
-        return yield* failRevision(revision, enqueued.failure.message);
+        return yield* failRevision(revision, enqueued.failure.message, undefined, op.id);
       }
-      // A fast report may already have completed this op through the fallback lookup.
-      if (store.ops(revision.id).find((o) => o.id === op.id)?.state === "pending") {
-        store.setOp(op.id, { state: "enqueued", commandId: enqueued.success.commandId });
-      } else {
-        store.setOp(op.id, { commandId: enqueued.success.commandId });
-      }
+      db.journal.enqueued(op.id, enqueued.success.commandId);
     }
 
     // Removed resources: their remove commands are queued ahead of any new deploy.
@@ -835,64 +823,52 @@ export const applyRevision = (revisionId: string): TeamEffect<void> =>
       ).pipe(Effect.ignore);
     }
 
-    yield* checkRevisionDone(revision.id);
+    yield* settle(revision);
   });
 
-/** `alertMessage` defaults to `message`; pass one without agent output when it could leak. */
-export const failRevision = (revision: RevisionRecord, message: string, alertMessage = message) =>
+/** Cancels the commands a failure left open, then reports the failure. */
+const afterFailure = (
+  revision: RevisionRecord,
+  cancel: ReadonlyArray<Cancel>,
+  message: string,
+  alertMessage: string,
+) =>
   Effect.gen(function* () {
-    const { store } = yield* TeamContext;
-    const runtime = yield* Runtime;
     const servers = yield* Servers;
-    store.updateRevision(revision.id, { status: "failed", error: message }, runtime.now());
-    for (const op of store.ops(revision.id)) {
-      if (op.state !== "pending" && op.state !== "enqueued") continue;
-      store.setOp(op.id, { state: "cancelled" });
-      if (op.commandId) {
-        const commandId = op.commandId;
-        yield* rpc("cancel", () => servers.get(op.serverId).cancel(commandId)).pipe(Effect.ignore);
-      }
+    for (const { serverId, commandId } of cancel) {
+      yield* rpc("cancel", () => servers.get(serverId).cancel(commandId)).pipe(Effect.ignore);
     }
-    store.deletePendingApplied(revision.id);
     yield* commitStatus(revision, "failure", message);
     yield* alert(
       `Deploy of ${revision.environment} at ${revision.commitSha.slice(0, 7)} failed: ${alertMessage}`,
     );
   });
 
-/** Records applied state of finished resources and closes the revision when nothing is left. */
-export const checkRevisionDone = (revisionId: string) =>
+/**
+ * Fails an applying revision; `failedOp` is the op whose enqueue failed. `alertMessage`
+ * defaults to `message`; pass one without agent output when it could leak. Does nothing when
+ * the revision already ended.
+ */
+export const failRevision = (
+  revision: RevisionRecord,
+  message: string,
+  alertMessage = message,
+  failedOp?: string,
+) =>
   Effect.gen(function* () {
-    const { store } = yield* TeamContext;
-    const runtime = yield* Runtime;
-    const revision = store.revision(revisionId);
-    if (!revision || revision.status !== "applying") return;
-    const ops = store.ops(revisionId);
-    const open = (key: string) =>
-      ops.some((o) => o.resourceKey === key && (o.state !== "succeeded" || o.next !== null));
-    let backupsChanged = false;
-    for (const pending of store.pendingApplied(revisionId)) {
-      if (open(pending.resourceKey)) continue;
-      store.transaction(() => {
-        if (pending.action === "deploy" && pending.record) {
-          store.putApplied(pending.record);
-        } else {
-          store.deleteApplied(
-            revision.linkId,
-            revision.environment,
-            pending.resourceKey,
-            pending.action === "remove" && revision.deleteData,
-          );
-        }
-        store.deletePendingApplied(revisionId, pending.resourceKey);
-      });
-      if (pending.action === "deploy" && pending.record) yield* syncBackups(pending.record);
-      backupsChanged = true;
-    }
+    const { db } = yield* TeamContext;
+    const cancel = db.journal.fail(revision.id, message, failedOp);
+    if (cancel === undefined) return;
+    yield* afterFailure(revision, cancel, message, alertMessage);
+  });
+
+/** Applies finished resources and closes the revision when nothing is left. */
+const settle = (revision: RevisionRecord) =>
+  Effect.gen(function* () {
+    const { db } = yield* TeamContext;
+    const { done, backupsChanged } = db.journal.settle(revision.id);
     if (backupsChanged) yield* rescheduleAlarm;
-    if (ops.some((o) => o.state !== "succeeded" || o.next !== null)) return;
-    store.updateRevision(revisionId, { status: "applied" }, runtime.now());
-    yield* commitStatus(revision, "success", "Applied");
+    if (done) yield* commitStatus(revision, "success", "Applied");
   });
 
 // ---------------------------------------------------------------------------
@@ -901,92 +877,47 @@ export const checkRevisionDone = (revisionId: string) =>
 
 export const onRevisionCommandFinished = (serverId: ServerId, report: CommandReport) =>
   Effect.gen(function* () {
-    const { store } = yield* TeamContext;
-    const runtime = yield* Runtime;
+    const { db } = yield* TeamContext;
     const servers = yield* Servers;
-    let op = store.opByCommand(report.commandId);
-    if (!op && report.revisionId && report.groupId) {
-      op = store.pendingOp(report.revisionId, report.groupId, report.tag);
-      if (op) store.setOp(op.id, { commandId: report.commandId });
-    }
-    if (!op || op.serverId !== serverId) return false;
-    if (op.state === "succeeded" || op.state === "failed" || op.state === "cancelled") return true;
-    const revision = store.revision(op.revisionId);
-    if (!revision) return true;
-
-    if (report.tag === "deploy") {
-      store.setDeploy(revision.linkId, revision.environment, op.resourceKey, {
-        commandId: report.commandId,
-        commitSha: op.commitSha,
-        ok: report.ok,
-        at: report.finishedAt,
-      });
-    }
-
-    if (!report.ok) {
-      store.setOp(op.id, { state: "failed" });
-      if (report.tag === "build") {
-        store.setDeploy(revision.linkId, revision.environment, op.resourceKey, {
-          commandId: report.commandId,
-          commitSha: op.commitSha,
-          ok: false,
-          at: report.finishedAt,
-        });
-      }
-      if (revision.status === "applying") {
-        const reason = report.error ? `${report.error.code}: ${report.error.message}` : "failed";
-        yield* failRevision(
-          revision,
-          `${report.tag} of ${op.resourceKey} failed (${reason})`,
-          `${report.tag} of ${op.resourceKey} failed (${report.error?.code ?? "failed"})`,
+    const outcome = db.journal.record(serverId, report);
+    switch (outcome._tag) {
+      case "unknown":
+        return false;
+      case "ignored":
+        return true;
+      case "failed":
+        yield* afterFailure(
+          outcome.revision,
+          outcome.cancel,
+          outcome.revision.error ?? "failed",
+          `${report.tag} of ${outcome.resourceKey} failed (${report.error?.code ?? "failed"})`,
         );
-      }
-      return true;
-    }
-
-    store.setOp(op.id, { state: "succeeded" });
-    if (op.next !== null && revision.status === "applying") {
-      const deploy = JSON.parse(yield* decrypt(op.next, "op", op.id)) as Command;
-      const id = runtime.randomId("op");
-      store.transaction(() => {
-        store.setOp(op.id, { next: null });
-        store.insertOp(
-          {
-            id,
-            revisionId: revision.id,
-            resourceKey: op.resourceKey,
-            serverId: op.serverId,
-            tag: "deploy",
-            groupId: op.groupId,
-            commandId: null,
-            state: "pending",
-            next: null,
-            commitSha: op.commitSha,
-          },
-          runtime.now(),
+        return true;
+      case "chained": {
+        const { revision, op } = outcome;
+        const deploy = JSON.parse(
+          yield* decrypt(op.next as string, "op", outcome.sealedBy),
+        ) as Command;
+        const enqueued = yield* Effect.result(
+          rpc(`enqueue deploy for ${op.resourceKey}`, () =>
+            servers.get(op.serverId).enqueue({
+              command: deploy,
+              groupId: op.groupId,
+              revisionId: revision.id,
+              timeoutSec: TIMEOUTS.deploy,
+            }),
+          ),
         );
-      });
-      const enqueued = yield* Effect.result(
-        rpc(`enqueue deploy for ${op.resourceKey}`, () =>
-          servers.get(op.serverId).enqueue({
-            command: deploy,
-            groupId: op.groupId,
-            revisionId: revision.id,
-            timeoutSec: TIMEOUTS.deploy,
-          }),
-        ),
-      );
-      if (enqueued._tag === "Failure") {
-        store.setOp(id, { state: "failed" });
-        yield* failRevision(revision, enqueued.failure.message);
+        if (enqueued._tag === "Failure") {
+          yield* failRevision(revision, enqueued.failure.message, undefined, op.id);
+          return true;
+        }
+        db.journal.enqueued(op.id, enqueued.success.commandId);
+        yield* settle(revision);
         return true;
       }
-      const current = store.ops(revision.id).find((o) => o.id === id);
-      store.setOp(id, {
-        commandId: enqueued.success.commandId,
-        ...(current?.state === "pending" ? { state: "enqueued" as const } : {}),
-      });
+      case "succeeded":
+        yield* settle(outcome.revision);
+        return true;
     }
-    yield* checkRevisionDone(revision.id);
-    return true;
   });

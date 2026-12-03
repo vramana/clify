@@ -22,10 +22,10 @@ export const installCommand = (releasesUrl: string, publicUrl: string, token: st
 
 const enroll = (serverId: ServerId) =>
   Effect.gen(function* () {
-    const { store } = yield* TeamContext;
+    const { db } = yield* TeamContext;
     const runtime = yield* Runtime;
     const directory = yield* Directory;
-    const teamId = store.get("team_id") ?? "";
+    const { teamId } = db.settings.read();
     const enrollment = yield* rpc("create enrollment", () =>
       directory.createEnrollment(teamId, serverId),
     );
@@ -37,16 +37,16 @@ const enroll = (serverId: ServerId) =>
 
 export const addServer = (name: string) =>
   Effect.gen(function* () {
-    const { store } = yield* TeamContext;
+    const { db } = yield* TeamContext;
     const runtime = yield* Runtime;
     const servers = yield* Servers;
     const trimmed = name.trim();
     if (!SERVER_NAME.test(trimmed)) {
       return yield* teamError("server name must be 1-63 letters, digits, '.', '_' or '-'");
     }
-    if (store.serverByName(trimmed)) return yield* teamError(`a server named ${trimmed} exists`);
+    if (db.servers.byName(trimmed)) return yield* teamError(`a server named ${trimmed} exists`);
     const creds = yield* requireCloudflare;
-    const teamId = store.get("team_id") ?? "";
+    const { teamId } = db.settings.read();
     const serverId = runtime.randomId("srv");
     const tunnel = yield* cloudflareCall((cf) => cf.createTunnel(creds, `clify-${serverId}`));
     const created = yield* Effect.result(
@@ -54,12 +54,17 @@ export const addServer = (name: string) =>
         yield* rpc("init server", () =>
           servers.get(serverId).init({ teamId, serverId, name: trimmed }),
         );
-        store.insertServer(serverId, trimmed, tunnel.id, runtime.now());
+        db.servers.add({
+          id: serverId,
+          name: trimmed,
+          tunnelId: tunnel.id,
+          createdAt: runtime.now(),
+        });
         return yield* enroll(serverId);
       }),
     );
     if (created._tag === "Failure") {
-      store.deleteServer(serverId);
+      db.servers.remove(serverId);
       yield* cloudflareCall((cf) => cf.deleteTunnel(creds, tunnel.id)).pipe(Effect.ignore);
       yield* rpc("destroy server", () => servers.get(serverId).destroy()).pipe(Effect.ignore);
       return yield* created.failure;
@@ -69,25 +74,25 @@ export const addServer = (name: string) =>
 
 export const reenrollServer = (serverId: ServerId) =>
   Effect.gen(function* () {
-    const { store } = yield* TeamContext;
-    if (!store.server(serverId)) return yield* teamError("unknown server");
+    const { db } = yield* TeamContext;
+    if (!db.servers.get(serverId)) return yield* teamError("unknown server");
     return yield* enroll(serverId);
   });
 
 export const removeServer = (serverId: ServerId): TeamEffect<void> =>
   Effect.gen(function* () {
-    const { store } = yield* TeamContext;
+    const { db } = yield* TeamContext;
     const servers = yield* Servers;
     const directory = yield* Directory;
-    const server = store.server(serverId);
+    const server = db.servers.get(serverId);
     if (!server) return yield* teamError("unknown server");
-    const running = store.applied().filter((r) => r.serverId === serverId);
+    const running = db.journal.applied().filter((r) => r.serverId === serverId);
     if (running.length > 0) {
       return yield* teamError(
         `server ${server.name} still runs ${running.map((r) => `${r.resource.key} (${r.environment})`).join(", ")}; move or remove them first`,
       );
     }
-    if (store.links().some((l) => l.defaultServerId === serverId)) {
+    if (db.links.list().some((l) => l.defaultServerId === serverId)) {
       return yield* teamError(`server ${server.name} is the default server of a repository link`);
     }
     yield* rpc("revoke agent", () => directory.revokeAgent(serverId));
@@ -97,7 +102,7 @@ export const removeServer = (serverId: ServerId): TeamEffect<void> =>
       if (creds) yield* cloudflareCall((cf) => cf.deleteTunnel(creds, tunnelId));
     }
     yield* rpc("destroy server", () => servers.get(serverId).destroy());
-    store.deleteServer(serverId);
+    db.servers.remove(serverId);
   });
 
 const statusOf = (serverId: ServerId) =>
@@ -108,9 +113,9 @@ const statusOf = (serverId: ServerId) =>
   );
 
 export const serverStatuses = Effect.gen(function* () {
-  const { store } = yield* TeamContext;
+  const { db } = yield* TeamContext;
   const out: Array<{ id: string; name: string; status: ServerStatus | null }> = [];
-  for (const server of store.servers()) {
+  for (const server of db.servers.list()) {
     out.push({ id: server.id, name: server.name, status: yield* statusOf(server.id) });
   }
   return out;
@@ -135,9 +140,9 @@ export const listServers = Effect.map(serverStatuses, (all) => all.map(toSummary
 /** The agent (re)connected: hand it the tunnel token so cloudflared runs. */
 export const onServerOnline = (serverId: ServerId): TeamEffect<void> =>
   Effect.gen(function* () {
-    const { store } = yield* TeamContext;
+    const { db } = yield* TeamContext;
     const servers = yield* Servers;
-    const server = store.server(serverId);
+    const server = db.servers.get(serverId);
     if (!server?.tunnelId) return;
     const tunnelId = server.tunnelId;
     const creds = yield* cloudflareCredentials;
@@ -155,8 +160,8 @@ export const onServerOnline = (serverId: ServerId): TeamEffect<void> =>
 
 export const onAgentEvent = (serverId: ServerId, event: AgentEvent): TeamEffect<void> =>
   Effect.gen(function* () {
-    const { store } = yield* TeamContext;
-    const name = store.server(serverId)?.name ?? serverId;
+    const { db } = yield* TeamContext;
+    const name = db.servers.get(serverId)?.name ?? serverId;
     const what = {
       oom_kill: "out of memory kill",
       unit_failed: "unit failed",
@@ -171,10 +176,10 @@ export const onAgentEvent = (serverId: ServerId, event: AgentEvent): TeamEffect<
 
 export const commandLog = (serverId: ServerId, commandId: string) =>
   Effect.gen(function* () {
-    const { store } = yield* TeamContext;
+    const { db } = yield* TeamContext;
     const runtime = yield* Runtime;
     const servers = yield* Servers;
-    if (!store.server(serverId)) return yield* teamError("unknown server");
+    if (!db.servers.get(serverId)) return yield* teamError("unknown server");
     const server = servers.get(serverId);
     const { commandId: logCommand } = yield* rpc("enqueue commandLog", () =>
       server.enqueue({

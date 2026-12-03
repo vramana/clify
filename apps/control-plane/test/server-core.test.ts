@@ -3,7 +3,7 @@ import type { Command } from "@clify/protocol";
 import * as Core from "../src/server/core.ts";
 import { PERSIST_INTERVAL_MS } from "../src/server/heartbeat.ts";
 import { PORT_RANGE } from "../src/server/ports.ts";
-import { QUEUED_MAX_AGE_MS } from "../src/server/queue.ts";
+import { QUEUED_MAX_AGE_MS } from "../src/server/journal.ts";
 import { fixture, frame, type Harness, makeHarness, T0 } from "./server-harness.ts";
 
 const command = (name: string): Command =>

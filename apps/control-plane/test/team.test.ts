@@ -34,8 +34,8 @@ const setup = async (options: { cloudflare?: boolean; templates?: TemplatesApi }
   if (options.cloudflare !== false) {
     await h.run(settings.setCloudflare({ apiToken: "cf-secret-token", accountId: ACCOUNT }));
   }
-  h.store.insertServer("srv_a", "web-1", "tun-a", 0);
-  h.store.insertServer("srv_b", "db-1", "tun-b", 0);
+  h.db.servers.add({ id: "srv_a", name: "web-1", tunnelId: "tun-a", createdAt: 0 });
+  h.db.servers.add({ id: "srv_b", name: "db-1", tunnelId: "tun-b", createdAt: 0 });
   const link: Link = {
     id: "lnk_aaaaaaaa000000000000",
     repository: REPO,
@@ -44,7 +44,7 @@ const setup = async (options: { cloudflare?: boolean; templates?: TemplatesApi }
     defaultServerId: "srv_a",
     createdAt: 0,
   };
-  h.store.insertLink(link);
+  h.db.links.add(link);
   return { h, link };
 };
 
@@ -87,7 +87,7 @@ const finishAll = async (h: Harness, ok = true) => {
   }
 };
 
-const latest = (h: Harness) => h.store.revisions(1)[0]!;
+const latest = (h: Harness) => h.db.revisions.list(1)[0]!;
 
 describe("push -> plan -> apply", () => {
   test("safe changes apply automatically, build then deploy, applied state recorded", async () => {
@@ -124,12 +124,12 @@ describe("push -> plan -> apply", () => {
     expect(h.cloudflare.cnames.get("api.acme.com")).toBe("tun-a.cfargotunnel.com");
 
     expect(h.github.lastStatus(sha)?.state).toBe("pending");
-    expect(h.store.applied()).toHaveLength(0);
+    expect(h.db.journal.applied()).toHaveLength(0);
 
     await finishAll(h);
     expect(latest(h).status).toBe("applied");
     expect(
-      h.store
+      h.db.journal
         .applied()
         .map((r) => r.resource.key)
         .sort(),
@@ -167,7 +167,7 @@ describe("push -> plan -> apply", () => {
     expect(h.github.lastStatus(sha)?.state).toBe("failure");
     // Applied state still reflects the last good revision.
     expect(
-      (h.store.applied()[0]!.resource.spec as unknown as { exposes: number[] }).exposes,
+      (h.db.journal.applied()[0]!.resource.spec as unknown as { exposes: number[] }).exposes,
     ).toEqual([3000]);
   });
 
@@ -233,7 +233,7 @@ describe("approval", () => {
     expect(h.cloudflare.cnames.has("api.acme.com")).toBe(false);
     await finishAll(h);
     expect(latest(h).status).toBe("applied");
-    expect(h.store.applied().map((r) => r.resource.key)).toEqual(["api"]);
+    expect(h.db.journal.applied().map((r) => r.resource.key)).toEqual(["api"]);
   });
 
   test("reject, and approving a superseded revision is refused", async () => {
@@ -244,12 +244,12 @@ describe("approval", () => {
     const first = latest(h);
     expect(first.status).toBe("awaiting_approval");
     await push(h, { other: postgres("other") });
-    expect(h.store.revision(first.id)!.status).toBe("superseded");
+    expect(h.db.revisions.get(first.id)!.status).toBe("superseded");
     expect(h.run(approve(first.id, "u_1", false))).rejects.toThrow("not awaiting approval");
     const second = latest(h);
     expect(second.status).toBe("awaiting_approval");
     await h.run(reject(second.id, "u_1"));
-    expect(h.store.revision(second.id)!.status).toBe("rejected");
+    expect(h.db.revisions.get(second.id)!.status).toBe("rejected");
   });
 });
 
@@ -303,7 +303,7 @@ describe("variables", () => {
     await push(h, { api: app("api", { env: { A: required } }) });
     const held = latest(h);
     await push(h, { api: app("api", { env: { B: required } }) });
-    expect(h.store.revision(held.id)!.status).toBe("superseded");
+    expect(h.db.revisions.get(held.id)!.status).toBe("superseded");
     expect(latest(h).error).toContain("api.B");
   });
 });
@@ -324,7 +324,7 @@ describe("apply validation", () => {
     expect(h.server("srv_a").released).toEqual(["api-production"]);
     expect(h.cloudflare.ingress.size).toBe(0);
     expect(h.github.lastStatus(sha)?.state).toBe("failure");
-    expect(h.store.domains()).toEqual([]);
+    expect(h.db.journal.domains()).toEqual([]);
   });
 
   test("Cloudflare failure releases claims", async () => {
@@ -397,7 +397,7 @@ describe("services", () => {
     if (deploy.command._tag !== "deploy") throw new Error();
     expect(deploy.command.group.kind).toBe("service");
     expect(h.cloudflare.ingress.get("tun-a")?.[0]?.hostname).toBe("stats.acme.com");
-    expect(h.store.template("plausible")).toBeDefined();
+    expect(h.db.templates.entry("plausible")).toBeDefined();
 
     // Cached: a fetch failure within 24h is not even attempted; older than 24h falls back.
     h.setCatalog(null);
@@ -450,7 +450,7 @@ describe("services", () => {
     // Two routes on one host: one claim, one CNAME, two ingress rules.
     expect([...h.directory.claims.keys()]).toEqual(["site.acme.com"]);
     expect(h.cloudflare.ingress.get("tun-a")?.map((r) => r.path ?? "")).toEqual(["", "/api"]);
-    expect(h.store.domains().map((d) => `${d.hostname}${d.path}`)).toEqual([
+    expect(h.db.journal.domains().map((d) => `${d.hostname}${d.path}`)).toEqual([
       "site.acme.com",
       "site.acme.com/api",
     ]);
@@ -513,7 +513,7 @@ describe("pull requests", () => {
     const { h } = await setup();
     await push(h, { api: app("api") });
     await finishAll(h);
-    const before = h.store.revisions(100).length;
+    const before = h.db.revisions.list(100).length;
     const head = "c".repeat(40);
     h.github.putFile(
       REPO,
@@ -550,7 +550,7 @@ describe("pull requests", () => {
     expect(body).toContain("| `api` | update | no | `env` |");
     expect(body).toContain("`api.KEY`");
     expect(body).not.toContain("super-secret-value");
-    expect(h.store.revisions(100).length).toBe(before);
+    expect(h.db.revisions.list(100).length).toBe(before);
     expect(h.server("srv_a").queue).toHaveLength(0);
   });
 });

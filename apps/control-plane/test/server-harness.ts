@@ -20,7 +20,7 @@ import {
   Team,
   TeamUnavailable,
 } from "../src/server/services.ts";
-import { MIGRATIONS } from "../src/server/store.ts";
+import { MIGRATIONS } from "../src/server/schema.ts";
 import { memoryStorage } from "./sqlite.ts";
 
 const fixtures = join(import.meta.dir, "..", "..", "..", "packages", "protocol", "fixtures");

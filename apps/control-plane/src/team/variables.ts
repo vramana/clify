@@ -2,14 +2,11 @@
 import type { Resource, VariableContext } from "@clify/config";
 import { Effect } from "effect";
 import { decrypt } from "./common.ts";
+import type { Connection } from "./db/index.ts";
 import { Runtime, TeamContext } from "./services.ts";
 import { variableKey, variablePurpose } from "./settings.ts";
 
-export interface Connection {
-  readonly host: string;
-  readonly port: number;
-  readonly internalUrl: string;
-}
+export type { Connection };
 
 export const generatedPurpose = (
   linkId: string,
@@ -24,18 +21,19 @@ export const connectionPurpose = (linkId: string, environment: string, resourceK
 /** Stored generated values of one resource, decrypted. */
 export const loadGenerated = (linkId: string, environment: string, resourceKey: string) =>
   Effect.gen(function* () {
-    const { store } = yield* TeamContext;
+    const { db } = yield* TeamContext;
     const out: Record<string, string> = {};
-    for (const [key, sealed] of Object.entries(store.generated(linkId, environment, resourceKey))) {
-      out[key] = yield* decrypt(sealed, ...generatedPurpose(linkId, environment, resourceKey, key));
+    const sealed = db.journal.generated({ linkId, environment, resourceKey });
+    for (const [key, value] of Object.entries(sealed)) {
+      out[key] = yield* decrypt(value, ...generatedPurpose(linkId, environment, resourceKey, key));
     }
     return out;
   });
 
 export const loadConnection = (linkId: string, environment: string, resourceKey: string) =>
   Effect.gen(function* () {
-    const { store } = yield* TeamContext;
-    const row = store.connection(linkId, environment, resourceKey);
+    const { db } = yield* TeamContext;
+    const row = db.journal.connection({ linkId, environment, resourceKey });
     if (!row) return undefined;
     const internalUrl = yield* decrypt(
       row.internalUrl,
@@ -58,13 +56,13 @@ export interface ContextOptions {
 
 export const variableContext = (options: ContextOptions) =>
   Effect.gen(function* () {
-    const { store } = yield* TeamContext;
+    const { db } = yield* TeamContext;
     const runtime = yield* Runtime;
     const { linkId, environment, resourceKey } = options;
 
     const shared = new Map<string, string>();
     const own = new Map<string, string>();
-    for (const row of store.variables()) {
+    for (const row of db.variables.list()) {
       const k = variableKey(row);
       const relevant =
         (row.scope === "team" && k.linkId === "") ||

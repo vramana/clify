@@ -55,8 +55,8 @@ describe("backups", () => {
   const setup = async () => {
     const h = await makeHarness();
     await h.run(team.init({ teamId: "t_1", name: "Acme" }));
-    h.store.insertServer("srv_a", "web-1", "tun-a", 0);
-    h.store.insertLink({
+    h.db.servers.add({ id: "srv_a", name: "web-1", tunnelId: "tun-a", createdAt: 0 });
+    h.db.links.add({
       id: "lnk_bbbbbbbb000000000000",
       repository: "acme/api",
       installationId: 7,
@@ -106,7 +106,7 @@ describe("backups", () => {
 
   test("schedules are stored when the database is applied and the alarm is the earliest", async () => {
     const h = await setup();
-    expect(h.store.backups().map((b) => iso(b.nextRunAt))).toEqual([
+    expect(h.db.backups.list().map((b) => iso(b.nextRunAt))).toEqual([
       "2026-11-28T18:00:00.000Z",
       "2026-11-29T00:00:00.000Z",
     ]);
@@ -148,7 +148,7 @@ describe("backups", () => {
       objectKey: "clify/db-production/2026-11-28T18:00:00.000Z.sql.age",
       agePublicKey: key,
     });
-    expect(h.store.backups().map((b) => iso(b.nextRunAt))).toEqual([
+    expect(h.db.backups.list().map((b) => iso(b.nextRunAt))).toEqual([
       "2026-11-29T00:00:00.000Z",
       "2026-11-29T00:00:00.000Z",
     ]);

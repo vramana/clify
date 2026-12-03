@@ -8,7 +8,7 @@ import { Context, Effect, Layer, Schema } from "effect";
 import type { DirectoryRpc, ServerId, ServerRpc } from "../contracts.ts";
 import type { SecretBox } from "../lib/crypto.ts";
 import type { FetchFn } from "../lib/github.ts";
-import type { Store } from "./store.ts";
+import type { TeamDb } from "./db/index.ts";
 
 export class TeamError extends Schema.TaggedError<TeamError>()("TeamError", {
   message: Schema.String,
@@ -102,7 +102,7 @@ export interface RuntimeApi {
 export class Runtime extends Context.Service<Runtime, RuntimeApi>()("clify/team/Runtime") {}
 
 export interface TeamContextApi {
-  readonly store: Store;
+  readonly db: TeamDb;
   readonly box: SecretBox;
   /** Sets the single DO alarm, or clears it with null. */
   readonly setAlarm: (at: number | null) => Promise<void>;

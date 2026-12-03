@@ -26,7 +26,7 @@ import type { CommitStatus, GithubApi } from "../src/lib/github.ts";
 import type { TeamEffect } from "../src/team/common.ts";
 import { runner } from "../src/team/layer.ts";
 import type { ConfigApi, DirectoryApi, ServerApi, TemplatesApi } from "../src/team/services.ts";
-import { type Store, openStore } from "../src/team/store.ts";
+import { type TeamDb, openTeamDb } from "../src/team/db/index.ts";
 import { memoryStorage } from "./sqlite.ts";
 
 // ---------------------------------------------------------------------------
@@ -469,8 +469,11 @@ export class FakeServer implements ServerApi {
 export const MASTER_KEY = btoa(String.fromCharCode(...new Uint8Array(32).fill(3)));
 
 export const makeHarness = async (options: { templates?: TemplatesApi } = {}) => {
+  const clock = { now: Date.UTC(2026, 10, 28, 12, 0, 0) };
+  let ids = 0;
+  const randomId = (prefix: string) => `${prefix}_${String(++ids).padStart(20, "0")}`;
   const storage = memoryStorage();
-  const store: Store = openStore(storage);
+  const db: TeamDb = openTeamDb(storage, { now: () => clock.now, randomId });
   const box = await secretBox(MASTER_KEY);
   const github = new FakeGithub();
   const cloudflare = new FakeCloudflare();
@@ -480,8 +483,6 @@ export const makeHarness = async (options: { templates?: TemplatesApi } = {}) =>
   const alerts: string[] = [];
   const fetched: string[] = [];
   let catalog: unknown = null;
-  const clock = { now: Date.UTC(2026, 10, 28, 12, 0, 0) };
-  let ids = 0;
 
   const server = (id: string) => {
     let s = servers.get(id);
@@ -504,7 +505,7 @@ export const makeHarness = async (options: { templates?: TemplatesApi } = {}) =>
 
   const run = runner({
     context: {
-      store,
+      db,
       box,
       setAlarm: async (at) => {
         alarms.push(at);
@@ -512,7 +513,7 @@ export const makeHarness = async (options: { templates?: TemplatesApi } = {}) =>
     },
     runtime: {
       now: () => clock.now,
-      randomId: (prefix) => `${prefix}_${String(++ids).padStart(20, "0")}`,
+      randomId,
       random: (kind, length) => `${kind}-${length}-${++ids}`,
       sleep: async () => {},
       publicUrl: "https://clify.test",
@@ -529,7 +530,7 @@ export const makeHarness = async (options: { templates?: TemplatesApi } = {}) =>
 
   return {
     storage,
-    store,
+    db,
     github,
     cloudflare,
     directory,

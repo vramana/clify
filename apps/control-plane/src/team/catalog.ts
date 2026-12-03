@@ -2,9 +2,7 @@
  * Coolify service template catalog, cached in SQLite one row per template and refreshed on
  * use when older than 24 hours. A failed refresh keeps the cached copy.
  */
-import type { TemplateEntry } from "@clify/templates";
 import { Effect } from "effect";
-import { KV, jsonOr } from "./common.ts";
 import { Runtime, TeamContext, TemplatesLib, teamError } from "./services.ts";
 
 /** What Coolify itself pulls (config/constants.php `services.official`). */
@@ -13,7 +11,7 @@ export const CATALOG_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 const RETRY_AFTER_FAILURE_MS = 10 * 60 * 1000;
 
 const refresh = Effect.gen(function* () {
-  const { store } = yield* TeamContext;
+  const { db } = yield* TeamContext;
   const runtime = yield* Runtime;
   const templates = yield* TemplatesLib;
   const json = yield* Effect.tryPromise({
@@ -29,29 +27,25 @@ const refresh = Effect.gen(function* () {
   const catalog = yield* templates
     .parseCatalog(json)
     .pipe(Effect.mapError((e) => teamError(`invalid service template catalog: ${e.message}`)));
-  store.transaction(() => {
-    store.replaceTemplates([...catalog].map(([slug, entry]) => [slug, JSON.stringify(entry)]));
-    store.set(KV.templatesFetchedAt, String(runtime.now()));
-  });
+  db.templates.replace(catalog);
 });
 
 export const templateEntry = (slug: string) =>
   Effect.gen(function* () {
-    const { store } = yield* TeamContext;
+    const { db } = yield* TeamContext;
     const runtime = yield* Runtime;
-    const fetchedAt = Number(store.get(KV.templatesFetchedAt) ?? "0");
-    const failedAt = Number(store.get(KV.templatesFailedAt) ?? "0");
-    const hasCache = store.get(KV.templatesFetchedAt) !== undefined;
-    const stale = runtime.now() - fetchedAt > CATALOG_MAX_AGE_MS;
+    const { templatesFetchedAt, templatesFailedAt } = db.settings.read();
+    const hasCache = templatesFetchedAt !== undefined;
+    const stale = runtime.now() - (templatesFetchedAt ?? 0) > CATALOG_MAX_AGE_MS;
     // With a cached copy, wait a while before retrying a failed refresh.
-    if (stale && !(hasCache && runtime.now() - failedAt < RETRY_AFTER_FAILURE_MS)) {
+    if (stale && !(hasCache && runtime.now() - templatesFailedAt < RETRY_AFTER_FAILURE_MS)) {
       const refreshed = yield* Effect.result(refresh);
       if (refreshed._tag === "Failure") {
-        store.set(KV.templatesFailedAt, String(runtime.now()));
+        db.settings.update({ templatesFailedAt: runtime.now() });
         if (!hasCache) return yield* refreshed.failure;
       }
     }
-    const entry = jsonOr<TemplateEntry | null>(store.template(slug), null);
+    const entry = db.templates.entry(slug);
     if (!entry) return yield* teamError(`unknown service template "${slug}"`);
     return entry;
   });

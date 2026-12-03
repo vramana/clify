@@ -3,7 +3,8 @@ import type { EnvVarSpec, Resource } from "@clify/config";
 import { Effect } from "effect";
 import type { S3StorageInput, TeamSettings, VariableInfo, VariableScope } from "../contracts.ts";
 import { validateWebhookUrl } from "../lib/alerts.ts";
-import { KV, decrypt, encrypt, type TeamEffect } from "./common.ts";
+import { decrypt, encrypt, type TeamEffect } from "./common.ts";
+import type { VariableKey } from "./db/variables.ts";
 import { TeamContext, teamError } from "./services.ts";
 
 const BECH32 = "qpzry9x8gf2tvdw0s3jn54khce6mua7l";
@@ -38,10 +39,9 @@ const ENV_KEY = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
 export const setCloudflare = (input: { apiToken: string; accountId: string } | null) =>
   Effect.gen(function* () {
-    const { store } = yield* TeamContext;
+    const { db } = yield* TeamContext;
     if (input === null) {
-      store.set(KV.cloudflare, null);
-      store.set(KV.cloudflareAccount, null);
+      db.settings.update({ cloudflare: null });
       return;
     }
     const accountId = input.accountId.trim();
@@ -49,14 +49,13 @@ export const setCloudflare = (input: { apiToken: string; accountId: string } | n
       return yield* teamError("Cloudflare account id must be 32 hexadecimal characters");
     }
     if (input.apiToken.trim() === "") return yield* teamError("Cloudflare API token is empty");
-    const sealed = yield* encrypt(input.apiToken.trim(), "cloudflare");
-    store.set(KV.cloudflare, sealed);
-    store.set(KV.cloudflareAccount, accountId.toLowerCase());
+    const sealedToken = yield* encrypt(input.apiToken.trim(), "cloudflare");
+    db.settings.update({ cloudflare: { sealedToken, accountId: accountId.toLowerCase() } });
   });
 
 export const setS3Storage = (input: S3StorageInput) =>
   Effect.gen(function* () {
-    const { store } = yield* TeamContext;
+    const { db } = yield* TeamContext;
     if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(input.name)) {
       return yield* teamError("S3 storage name must be 1-64 letters, digits, '.', '_' or '-'");
     }
@@ -74,7 +73,7 @@ export const setS3Storage = (input: S3StorageInput) =>
       if (value.trim() === "") return yield* teamError(`S3 ${field} is empty`);
     }
     const secret = yield* encrypt(input.secretAccessKey, "s3", input.name);
-    store.putS3Storage({
+    db.settings.putStorage({
       name: input.name,
       endpoint: input.endpoint,
       region: input.region,
@@ -86,12 +85,12 @@ export const setS3Storage = (input: S3StorageInput) =>
   });
 
 export const deleteS3Storage = (name: string) =>
-  Effect.map(TeamContext, ({ store }) => store.deleteS3Storage(name));
+  Effect.map(TeamContext, ({ db }) => db.settings.deleteStorage(name));
 
 export const s3Target = (name: string) =>
   Effect.gen(function* () {
-    const { store } = yield* TeamContext;
-    const s3 = store.s3Storages().find((s) => s.name === name);
+    const { db } = yield* TeamContext;
+    const s3 = db.settings.storages().find((s) => s.name === name);
     if (!s3) return yield* teamError(`S3 storage "${name}" does not exist in this team`);
     const secretAccessKey = yield* decrypt(s3.secret, "s3", s3.name);
     return {
@@ -106,39 +105,38 @@ export const s3Target = (name: string) =>
 
 export const setAlertWebhook = (url: string | null) =>
   Effect.gen(function* () {
-    const { store } = yield* TeamContext;
+    const { db } = yield* TeamContext;
     if (url === null) {
-      store.set(KV.alertWebhook, null);
+      db.settings.update({ alertWebhook: null });
       return;
     }
     const invalid = validateWebhookUrl(url);
     if (invalid) return yield* teamError(invalid);
-    store.set(KV.alertWebhook, yield* encrypt(url, "alert-webhook"));
+    db.settings.update({ alertWebhook: yield* encrypt(url, "alert-webhook") });
   });
 
 export const setBackupPublicKey = (key: string) =>
   Effect.gen(function* () {
-    const { store } = yield* TeamContext;
+    const { db } = yield* TeamContext;
     const trimmed = key.trim();
     if (!isAgeRecipient(trimmed)) {
       return yield* teamError("backup key must be an age X25519 public key (age1…)");
     }
-    store.set(KV.backupKey, trimmed.toLowerCase());
+    db.settings.update({ backupPublicKey: trimmed.toLowerCase() });
   });
 
-export const settings: TeamEffect<TeamSettings> = Effect.map(TeamContext, ({ store }) => {
-  const accountId = store.get(KV.cloudflareAccount);
-  const backupPublicKey = store.get(KV.backupKey);
+export const settings: TeamEffect<TeamSettings> = Effect.map(TeamContext, ({ db }) => {
+  const stored = db.settings.read();
   return {
     cloudflare: {
-      configured: store.get(KV.cloudflare) !== undefined,
-      ...(accountId === undefined ? {} : { accountId }),
+      configured: stored.cloudflare !== undefined,
+      ...(stored.cloudflare === undefined ? {} : { accountId: stored.cloudflare.accountId }),
     },
-    s3Storages: store
-      .s3Storages()
+    s3Storages: db.settings
+      .storages()
       .map((s) => ({ name: s.name, bucket: s.bucket, endpoint: s.endpoint })),
-    alertWebhookConfigured: store.get(KV.alertWebhook) !== undefined,
-    ...(backupPublicKey === undefined ? {} : { backupPublicKey }),
+    alertWebhookConfigured: stored.alertWebhook !== undefined,
+    ...(stored.backupPublicKey === undefined ? {} : { backupPublicKey: stored.backupPublicKey }),
   };
 });
 
@@ -156,7 +154,7 @@ export interface VariableInput {
 }
 
 /** Normalized row key: unused parts are "". */
-export const variableKey = (input: Omit<VariableInput, "value">) => ({
+export const variableKey = (input: Omit<VariableInput, "value">): VariableKey => ({
   scope: input.scope,
   linkId: input.scope === "team" ? "" : (input.linkId ?? ""),
   environment: input.scope === "team" ? "" : (input.environment ?? ""),
@@ -164,30 +162,30 @@ export const variableKey = (input: Omit<VariableInput, "value">) => ({
   key: input.key,
 });
 
-export const variablePurpose = (k: ReturnType<typeof variableKey>) =>
+export const variablePurpose = (k: VariableKey) =>
   ["var", k.scope, k.linkId, k.environment, k.resourceKey, k.key] as const;
 
 export const writeVariable = (input: VariableInput) =>
   Effect.gen(function* () {
-    const { store } = yield* TeamContext;
+    const { db } = yield* TeamContext;
     if (!ENV_KEY.test(input.key)) return yield* teamError(`invalid variable name "${input.key}"`);
     const k = variableKey(input);
     if (k.scope !== "team") {
-      if (!store.link(k.linkId)) return yield* teamError("unknown link for this variable");
+      if (!db.links.get(k.linkId)) return yield* teamError("unknown link for this variable");
       if (k.environment === "") return yield* teamError("environment is required for this scope");
     }
     if (k.scope === "resource" && k.resourceKey === "") {
       return yield* teamError("resourceKey is required for resource variables");
     }
     const value = input.value === null ? null : yield* encrypt(input.value, ...variablePurpose(k));
-    store.setVariable(k.scope, k.linkId, k.environment, k.resourceKey, k.key, value);
+    db.variables.set(k, value);
   });
 
 export const readVariable = (input: Omit<VariableInput, "value">) =>
   Effect.gen(function* () {
-    const { store } = yield* TeamContext;
+    const { db } = yield* TeamContext;
     const k = variableKey(input);
-    const sealed = store.variable(k.scope, k.linkId, k.environment, k.resourceKey, k.key);
+    const sealed = db.variables.get(k);
     if (sealed === undefined) return undefined;
     return yield* decrypt(sealed, ...variablePurpose(k));
   });
@@ -196,11 +194,11 @@ const envOf = (resource: Resource): Readonly<Record<string, EnvVarSpec>> => reso
 
 export const listVariables: TeamEffect<ReadonlyArray<VariableInfo>> = Effect.map(
   TeamContext,
-  ({ store }) => {
+  ({ db }) => {
     const out = new Map<string, VariableInfo>();
     const id = (v: VariableInfo) =>
       [v.scope, v.linkId ?? "", v.environment ?? "", v.resourceKey ?? "", v.key].join("\u0000");
-    for (const v of store.variables()) {
+    for (const v of db.variables.list()) {
       const info: VariableInfo = {
         scope: v.scope,
         ...(v.scope === "team" ? {} : { linkId: v.linkId, environment: v.environment }),
@@ -212,7 +210,7 @@ export const listVariables: TeamEffect<ReadonlyArray<VariableInfo>> = Effect.map
       out.set(id(info), info);
     }
     // Variables the latest config of each environment asks for.
-    for (const revision of store.latestRevisionPerEnvironment()) {
+    for (const revision of db.revisions.latestPerEnvironment()) {
       for (const resource of Object.values(revision.resolved.resources)) {
         for (const [key, spec] of Object.entries(envOf(resource))) {
           let info: VariableInfo | undefined;

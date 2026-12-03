@@ -11,7 +11,7 @@ import {
   Runtime,
   type Servers,
   TeamContext,
-  type TeamError,
+  TeamError,
   type TemplatesLib,
   teamError,
 } from "./services.ts";
@@ -28,19 +28,15 @@ export type TeamServices =
 
 export type TeamEffect<A> = Effect.Effect<A, TeamError, TeamServices>;
 
-export const KV = {
-  teamId: "team_id",
-  name: "team_name",
-  cloudflare: "cloudflare",
-  cloudflareAccount: "cloudflare_account",
-  alertWebhook: "alert_webhook",
-  backupKey: "backup_public_key",
-  templatesFetchedAt: "templates_fetched_at",
-  templatesFailedAt: "templates_failed_at",
-  defaultBranch: (repository: string) => `default_branch:${repository}`,
-} as const;
+export const teamId = Effect.map(TeamContext, (c) => c.db.settings.read().teamId);
 
-export const teamId = Effect.map(TeamContext, (c) => c.store.get(KV.teamId) ?? "");
+/** Runs a storage call whose refusals (such as an invalid revision transition) are TeamErrors. */
+export const attempt = <A>(f: () => A): Effect.Effect<A, TeamError> =>
+  Effect.try({
+    try: f,
+    catch: (e) =>
+      e instanceof TeamError ? e : teamError(e instanceof Error ? e.message : String(e)),
+  });
 
 /** Purpose-bound additional data for every secret the TeamDO stores. */
 export const aad = (team: string, ...purpose: ReadonlyArray<string>): string =>
@@ -96,12 +92,11 @@ export const cloudflareCredentials: Effect.Effect<
   TeamError,
   TeamContext
 > = Effect.gen(function* () {
-  const { store } = yield* TeamContext;
-  const sealed = store.get(KV.cloudflare);
-  const accountId = store.get(KV.cloudflareAccount);
-  if (sealed === undefined || accountId === undefined) return null;
-  const apiToken = yield* decrypt(sealed, "cloudflare");
-  return { apiToken, accountId };
+  const { db } = yield* TeamContext;
+  const stored = db.settings.read().cloudflare;
+  if (stored === undefined) return null;
+  const apiToken = yield* decrypt(stored.sealedToken, "cloudflare");
+  return { apiToken, accountId: stored.accountId };
 });
 
 export const requireCloudflare = Effect.flatMap(cloudflareCredentials, (creds) =>
@@ -121,20 +116,10 @@ export const cloudflareCall = <A, E extends { message: string }>(
 /** Best-effort alert. Messages never carry variable values or command output. */
 export const alert = (message: string) =>
   Effect.gen(function* () {
-    const { store } = yield* TeamContext;
+    const { db } = yield* TeamContext;
     const runtime = yield* Runtime;
-    const sealed = store.get(KV.alertWebhook);
-    if (sealed === undefined) return;
-    const url = yield* decrypt(sealed, "alert-webhook");
-    const name = store.get(KV.name);
+    const { alertWebhook, name } = db.settings.read();
+    if (alertWebhook === undefined) return;
+    const url = yield* decrypt(alertWebhook, "alert-webhook");
     yield* postAlert(runtime.fetch, url, name ? `[${name}] ${message}` : message);
   }).pipe(Effect.ignore);
-
-export const jsonOr = <A>(text: string | undefined, fallback: A): A => {
-  if (text === undefined) return fallback;
-  try {
-    return JSON.parse(text) as A;
-  } catch {
-    return fallback;
-  }
-};

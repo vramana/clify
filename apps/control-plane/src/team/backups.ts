@@ -5,11 +5,11 @@ import type { DatabaseResource } from "@clify/config";
 import type { Command } from "@clify/protocol";
 import { Effect } from "effect";
 import type { CommandReport } from "../contracts.ts";
-import { KV, alert, asName, type TeamEffect } from "./common.ts";
+import { alert, asName, type TeamEffect } from "./common.ts";
 import { nextRun, parseCron } from "./cron.ts";
+import type { BackupSchedule } from "./db/index.ts";
 import { Runtime, Servers, TeamContext, rpc, teamError } from "./services.ts";
 import { s3Target } from "./settings.ts";
-import type { AppliedRecord, BackupRecord } from "./store.ts";
 
 const BACKUP_TIMEOUT_SEC = 3600;
 /** Retry delay when a backup could not be enqueued (server RPC error). */
@@ -25,50 +25,25 @@ export const validateFrequency = (frequency: string): string | null => {
 };
 
 export const rescheduleAlarm: TeamEffect<void> = Effect.gen(function* () {
-  const { store, setAlarm } = yield* TeamContext;
-  const next = store.earliestBackup();
+  const { db, setAlarm } = yield* TeamContext;
+  const next = db.backups.earliest();
   yield* rpc("set alarm", () => setAlarm(next));
 });
-
-/** Replaces the schedules of one database after its deploy was applied. */
-export const syncBackups = (record: AppliedRecord) =>
-  Effect.gen(function* () {
-    const { store } = yield* TeamContext;
-    const runtime = yield* Runtime;
-    const spec = record.resource.spec;
-    const rows: BackupRecord[] = [];
-    if (spec.type === "postgresql" || spec.type === "redis") {
-      spec.backups.forEach((backup, idx) => {
-        const at = nextRun(backup.frequency, runtime.now());
-        if (at === null) return;
-        rows.push({
-          linkId: record.linkId,
-          environment: record.environment,
-          resourceKey: record.resource.key,
-          idx,
-          frequency: backup.frequency,
-          s3Storage: backup.s3Storage,
-          nextRunAt: at,
-        });
-      });
-    }
-    store.replaceBackups(record.linkId, record.environment, record.resource.key, rows);
-  });
 
 export const objectKeyFor = (groupId: string, type: "postgresql" | "redis", at: number): string =>
   `clify/${groupId}/${new Date(at).toISOString()}.${type === "postgresql" ? "sql" : "rdb"}.age`;
 
-const runBackup = (backup: BackupRecord) =>
+const runBackup = (backup: BackupSchedule) =>
   Effect.gen(function* () {
-    const { store } = yield* TeamContext;
+    const { db } = yield* TeamContext;
     const runtime = yield* Runtime;
     const servers = yield* Servers;
-    const record = store
-      .applied(backup.linkId, backup.environment)
+    const record = db.journal
+      .applied({ linkId: backup.linkId, environment: backup.environment })
       .find((r) => r.resource.key === backup.resourceKey);
     if (!record) return;
     const spec = record.resource.spec as DatabaseResource;
-    const agePublicKey = store.get(KV.backupKey);
+    const agePublicKey = db.settings.read().backupPublicKey;
     if (agePublicKey === undefined) {
       return yield* teamError(
         `backup of ${backup.resourceKey} (${backup.environment}) skipped: the team has no backup public key`,
@@ -95,22 +70,20 @@ const runBackup = (backup: BackupRecord) =>
         timeoutSec: BACKUP_TIMEOUT_SEC,
       }),
     );
-    store.insertBackupRun({
-      commandId,
+    db.backups.started(commandId, {
       linkId: backup.linkId,
       environment: backup.environment,
       resourceKey: backup.resourceKey,
       objectKey,
-      createdAt: runtime.now(),
     });
   });
 
 /** Alarm handler: enqueue every due backup, then move each schedule forward. */
 export const onAlarm: TeamEffect<void> = Effect.gen(function* () {
-  const { store } = yield* TeamContext;
+  const { db } = yield* TeamContext;
   const runtime = yield* Runtime;
   const now = runtime.now();
-  for (const backup of store.backups()) {
+  for (const backup of db.backups.list()) {
     if (backup.nextRunAt > now) continue;
     const result = yield* Effect.result(runBackup(backup));
     let next = nextRun(backup.frequency, now) ?? now + 365 * 24 * 60 * 60 * 1000;
@@ -118,23 +91,16 @@ export const onAlarm: TeamEffect<void> = Effect.gen(function* () {
       yield* alert(result.failure.message);
       if (result.failure.message.startsWith("enqueue backup")) next = now + RETRY_MS;
     }
-    store.setBackupNextRun(backup, next);
+    db.backups.reschedule(backup, next);
   }
   yield* rescheduleAlarm;
 });
 
 export const onBackupFinished = (report: CommandReport) =>
   Effect.gen(function* () {
-    const { store } = yield* TeamContext;
-    const run = store.backupRun(report.commandId);
+    const { db } = yield* TeamContext;
+    const run = db.backups.finished(report);
     if (!run) return;
-    const objectKey = report.data._tag === "backup" ? report.data.objectKey : run.objectKey;
-    store.setBackup(run.linkId, run.environment, run.resourceKey, {
-      ok: report.ok,
-      at: report.finishedAt,
-      ...(report.ok ? { objectKey } : {}),
-    });
-    store.deleteBackupRun(report.commandId);
     if (!report.ok) {
       yield* alert(
         `Backup of ${run.resourceKey} (${run.environment}) failed: ${report.error?.code ?? "failed"}`,

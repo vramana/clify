@@ -25,22 +25,22 @@ import { makeGithub } from "../lib/github.ts";
 import type { Storage } from "../lib/sql.ts";
 import { onAlarm } from "./backups.ts";
 import type { TeamEffect } from "./common.ts";
+import { type TeamDb, openTeamDb } from "./db/index.ts";
 import { runner } from "./layer.ts";
 import { approve, onPullRequest, onPush, reject } from "./plan.ts";
 import * as servers from "./servers.ts";
 import { randomValue } from "./services.ts";
 import * as settings from "./settings.ts";
-import { type Store, openStore } from "./store.ts";
 import * as team from "./team.ts";
 
 /** One per team (name = teamId). Logic lives in the modules next to this file. */
 export class TeamDO extends DurableObject<Env> implements TeamRpc {
-  private readonly store: Store;
+  private readonly db: TeamDb;
   private readonly run: <A>(effect: TeamEffect<A>) => Promise<A>;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
-    this.store = openStore(ctx.storage as unknown as Storage);
+    this.db = openTeamDb(ctx.storage as unknown as Storage, { now: () => Date.now(), randomId });
     const fetchFn = (input: string, init?: RequestInit) => fetch(input, init);
     const directory = directoryStub(env) as unknown as DirectoryRpc;
     const boxPromise = secretBox(env.MASTER_KEY);
@@ -54,7 +54,7 @@ export class TeamDO extends DurableObject<Env> implements TeamRpc {
     this.run = async (effect) => {
       run ??= runner({
         context: {
-          store: this.store,
+          db: this.db,
           box: await boxPromise,
           setAlarm: (at) => (at === null ? ctx.storage.deleteAlarm() : ctx.storage.setAlarm(at)),
         },
